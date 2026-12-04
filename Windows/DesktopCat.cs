@@ -14,29 +14,39 @@ namespace DesktopCat
 {
     // MARK: animation clips
     //
-    // The sheet is 8 rows x 6 columns; frame index = row * 6 + column.
+    // The sheet is 8 rows of however many columns it was cut into.
     // Row 0 idle - 1 walk - 2 run - 3 sit - 4 sleep - 5 leap - 6 paw - 7 stretch
 
     sealed class Clip
     {
-        public readonly int[] Frames;
+        /// Which row of the sheet this clip is cut from.
+        public readonly int Row;
+        /// Columns of that row, in play order.
+        public readonly int[] Cols;
         public readonly double Fps;
         public readonly bool Loops;
+        /// Columns played once before Cols: the sit-down, the crouch before a leap.
+        public readonly int[] Intro;
 
-        public Clip(int[] frames, double fps, bool loops)
+        public Clip(int row, int[] cols, double fps, bool loops)
+            : this(row, cols, fps, loops, new int[0]) { }
+
+        public Clip(int row, int[] cols, double fps, bool loops, int[] intro)
         {
-            Frames = frames;
+            Row = row;
+            Cols = cols;
             Fps = fps;
             Loops = loops;
+            Intro = intro;
         }
     }
 
-    enum Action { Idle, Walk, Run, Chase, Sit, Sleep, Play, Jump, Stretch }
+    enum Action { Idle, Walk, Run, Chase, Sit, Sleep, Play, Pounce, Jump, Stretch, Trot, Stalk, Zoom, Roll }
 
     // MARK: cat-to-cat behaviour
 
     /// What a cat is doing with the other cat, if anything.
-    enum Social { None, Greet, Follow, Play }
+    enum Social { None, Greet, Follow, Play, Leapfrog, Cuddle, Parade, Mirror }
 
     static class Clips
     {
@@ -44,15 +54,30 @@ namespace DesktopCat
         {
             switch (a)
             {
-                case Action.Idle:    return new Clip(new[] { 0, 1, 2, 3, 4, 5 }, 2.4, true);
-                case Action.Walk:    return new Clip(new[] { 6, 7, 8, 9, 10, 11 }, 9, true);
-                case Action.Run:     return new Clip(new[] { 12, 13, 14, 15, 16, 17 }, 14, true);
-                case Action.Chase:   return new Clip(new[] { 12, 13, 14, 15, 16, 17 }, 14, true);
-                case Action.Sit:     return new Clip(new[] { 19, 20, 21, 22, 23 }, 2.4, true);
-                case Action.Sleep:   return new Clip(new[] { 24, 25, 26, 27, 28, 29 }, 1.6, true);
-                case Action.Play:    return new Clip(new[] { 36, 37, 38 }, 5, true);
-                case Action.Jump:    return new Clip(new[] { 31, 32, 33, 34, 35 }, 9, false);
-                case Action.Stretch: return new Clip(new[] { 42, 43, 44, 45 }, 3.5, false);
+                // Idle, sit, sleep and paw play back and forth, so the loop never
+                // snaps from the last frame to the first. Walk and run are real
+                // cycles, so reversing them would look like moonwalking.
+                case Action.Idle:    return new Clip(0, new[] { 0, 1, 2, 3, 4, 5, 4, 3, 2, 1 }, 2.4, true);
+                case Action.Walk:    return new Clip(1, new[] { 0, 1, 2, 3, 4, 5 }, 9, true);
+                case Action.Run:     return new Clip(2, new[] { 0, 1, 2, 3, 4, 5 }, 14, true);
+                case Action.Chase:   return new Clip(2, new[] { 0, 1, 2, 3, 4, 5 }, 14, true);
+                case Action.Sit:     return new Clip(3, new[] { 1, 2, 3, 4, 5, 4, 3, 2 }, 2.4, true, new[] { 0 });
+                case Action.Sleep:   return new Clip(4, new[] { 0, 1, 2, 3, 4, 5, 4, 3, 2, 1 }, 1.6, true);
+                // The paw row also holds a lunge (columns 3-5): the pounce.
+                case Action.Play:    return new Clip(6, new[] { 0, 1, 2, 1 }, 5, true);
+                case Action.Pounce:  return new Clip(6, new[] { 3, 4, 5, 5 }, 8, false);
+                case Action.Jump:    return new Clip(5, new[] { 1, 2, 3, 4, 5 }, 9, false, new[] { 0 });
+                // Column 3 of the stretch row is the cat mirrored by mistake on the
+                // sheet, so the stretch skips it and eases back out again.
+                case Action.Stretch: return new Clip(7, new[] { 0, 1, 2, 4, 5, 4, 2, 1 }, 3.5, false);
+                // The walk cycle played faster, for a brisk trot.
+                case Action.Trot:    return new Clip(1, new[] { 0, 1, 2, 3, 4, 5 }, 13, true);
+                // The two crouch frames of the leap row, crept along: the stalk.
+                case Action.Stalk:   return new Clip(5, new[] { 5, 0 }, 1.6, true);
+                // Zoomies: the run cycle at full tilt, with a bounce added in Move.
+                case Action.Zoom:    return new Clip(2, new[] { 0, 1, 2, 3, 4, 5 }, 20, true);
+                // The leap, played in the air while the view turns the cat right over.
+                case Action.Roll:    return new Clip(5, new[] { 1, 2, 3, 4, 5 }, 7, true);
                 default: throw new ArgumentOutOfRangeException("a");
             }
         }
@@ -60,7 +85,7 @@ namespace DesktopCat
 
     // MARK: which cat
 
-    /// The two cats, each with its own sheet of 48 frames.
+    /// The two cats, each with its own sheet of frames.
     enum CatSheet { Cocoa = 0, Mango = 1 }
 
     /// How many cats live on the screen.
@@ -182,9 +207,13 @@ namespace DesktopCat
     {
         // MARK tuning
         const double WalkSpeed = 62;
+        const double TrotSpeed = 125;
         const double RunSpeed = 210;
+        const double StalkSpeed = 26;
         const double JumpHeight = 120;
         const double JumpDuration = 0.55;
+        const double RollHeight = 90;
+        const double RollDuration = 0.75;
         const double FadeDuration = 0.14;
         const double ChaseCooldown = 5;
         /// Cat attitude: how often a click actually gets a reaction.
@@ -205,7 +234,8 @@ namespace DesktopCat
         /// Where this cat aims relative to the cursor, so two cats don't stack.
         readonly double targetOffset;
         readonly PetWindow window = new PetWindow();
-        readonly Bitmap[] frames = new Bitmap[48];
+        /// Keyed "r<row>c<col>", so a sheet cut into more columns just works.
+        readonly Dictionary<string, Bitmap> frames = new Dictionary<string, Bitmap>();
         readonly Timer tickTimer = new Timer { Interval = 16 };
         readonly Timer reactTimer = new Timer { Interval = 300 };
         readonly Timer wakeTimer = new Timer { Interval = 1000 };
@@ -230,6 +260,16 @@ namespace DesktopCat
         double x;                // world x of the cat's feet
         double jumpOffset;
         double jumpT;
+        /// The arc of the current jump: a leapfrog takes a longer, higher one.
+        double jumpHeight = JumpHeight;
+        double jumpDuration = JumpDuration;
+        /// Sideways speed while airborne or lunging; 0 for a jump on the spot.
+        double jumpVX;
+        double lunge;
+        /// Turn of the whole cat, in degrees: the barrel roll.
+        double rotation;
+        double stalkUntil;
+        double zoomFlipIn;
         bool pendingSleep;
         double decisionIn = 2;
         double cooldown;
@@ -244,10 +284,21 @@ namespace DesktopCat
         Social social = Social.None;
         double socialUntil;
         double socialCooldown;
+        /// When the current session began: the mirror routine is timed off the
+        /// cat that started it, so both cats change move at the same moment.
+        double socialStart;
         /// In a game of chase, whether this cat is the one doing the chasing.
         bool isChaser;
         /// In a game of chase, when the next pounce is allowed.
         double pounceReadyAt;
+
+        /// The button is down on the cat (it might be a stroke rather than a click).
+        bool pressing;
+        Point pressPoint;
+        double pressAt;
+        /// Being stroked: the cat settles down, and dozes off if it goes on.
+        bool petting;
+        double pettedFor;
 
         bool lastLeft, lastRight;
         double lastClickAt;
@@ -273,7 +324,12 @@ namespace DesktopCat
             LoadFrames();
 
             tickTimer.Tick += Tick;
-            reactTimer.Tick += (s, e) => { reactTimer.Stop(); React(reactAt); };
+            reactTimer.Tick += (s, e) =>
+            {
+                reactTimer.Stop();
+                // Still held: a stroke, which Stroke picks up from here.
+                if (!pressing) React(reactAt);
+            };
             wakeTimer.Tick += (s, e) => { wakeTimer.Stop(); ComeBack(); };
         }
 
@@ -283,16 +339,14 @@ namespace DesktopCat
         {
             string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Frames");
             string prefix = sheet == CatSheet.Cocoa ? "a_" : "b_";
-            for (int row = 0; row < 8; row++)
+            foreach (string path in Directory.GetFiles(dir, prefix + "*.png"))
             {
-                for (int col = 0; col < 6; col++)
-                {
-                    string path = Path.Combine(dir, prefix + "r" + row + "c" + col + ".png");
-                    if (File.Exists(path)) frames[row * 6 + col] = new Bitmap(path);
-                }
+                // "a_r3c2.png" -> "r3c2"
+                string name = Path.GetFileNameWithoutExtension(path);
+                frames[name.Substring(prefix.Length)] = new Bitmap(path);
             }
 
-            List<Bitmap> loaded = frames.Where(f => f != null).ToList();
+            List<Bitmap> loaded = frames.Values.ToList();
             if (loaded.Count > 0)
             {
                 baseW = loaded.Max(f => f.Width);
@@ -327,8 +381,8 @@ namespace DesktopCat
         {
             get
             {
-                Bitmap first = frames.FirstOrDefault(f => f != null);
-                if (first == null) return null;
+                Bitmap first;
+                if (!frames.TryGetValue("r0c0", out first)) return null;
                 using (var icon = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
                 using (Graphics g = Graphics.FromImage(icon))
                 {
@@ -455,16 +509,20 @@ namespace DesktopCat
             ReadClicks(mouse);
             if (IsAway) return;
 
+            Stroke(mouse, dt);
             AdvanceClip(dt);
             Move(dt, mouse);
-            if (cooldown == 0 && clock < dartUntil && Math.Abs(AimX(mouse) - x) > 130)
+            if (cooldown == 0 && !petting && clock < dartUntil && Math.Abs(AimX(mouse) - x) > 130)
             {
                 switch (action)
                 {
                     case Action.Idle:
                     case Action.Walk:
+                    case Action.Trot:
                     case Action.Sit:
                     case Action.Play:
+                    case Action.Stalk:
+                    case Action.Zoom:
                         // Less chasing: most of the time the cursor isn't worth
                         // it. The cooldown is spent either way, or this rolls
                         // every frame.
@@ -478,7 +536,7 @@ namespace DesktopCat
                         break;
                 }
             }
-            Decide(dt);
+            Decide(dt, mouse);
             SocialStep(dt);
             Place();
         }
@@ -492,6 +550,11 @@ namespace DesktopCat
             bool leftEdge = left && !lastLeft, rightEdge = right && !lastRight;
             lastLeft = left;
             lastRight = right;
+            if (!left && pressing)
+            {
+                pressing = false;
+                StopPetting();
+            }
             if (!leftEdge && !rightEdge) return;
 
             Rectangle hit = CatRect;
@@ -510,6 +573,10 @@ namespace DesktopCat
             bool isDouble = now - lastClickAt < 0.45 && Dist(mouse, lastClickPoint) < 14;
             lastClickAt = now;
             lastClickPoint = mouse;
+            // Held down rather than clicked: Stroke turns that into petting.
+            pressing = true;
+            pressPoint = mouse;
+            pressAt = now;
             if (isDouble)
             {
                 reactTimer.Stop();
@@ -531,23 +598,56 @@ namespace DesktopCat
             return mouse.X + targetOffset;
         }
 
+        /// Holding the button down on the cat is a stroke, not a click: the cat
+        /// settles down, and if it goes on long enough it dozes off.
+        void Stroke(Point mouse, double dt)
+        {
+            if (!pressing) return;
+            if (!petting && Now - pressAt > 0.6 && Dist(mouse, pressPoint) < 60)
+            {
+                Rectangle hit = CatRect;
+                hit.Inflate(12, 12);
+                if (hit.Contains(mouse))
+                {
+                    petting = true;
+                    pettedFor = 0;
+                    EndSocial();            // a stroke comes before the other cat
+                    SetAction(Action.Sit);
+                }
+            }
+            if (petting)
+            {
+                pettedFor += dt;
+                if (pettedFor > 6 && action == Action.Sit) SetAction(Action.Sleep);
+            }
+        }
+
+        void StopPetting()
+        {
+            if (!petting) return;
+            petting = false;
+            if (action == Action.Sit) SetAction(Action.Idle);
+            decisionIn = 1;
+        }
+
         void AdvanceClip(double dt)
         {
             clipTime += dt;
             double frameDuration = 1.0 / clip.Fps;
+            int count = clip.Intro.Length + clip.Cols.Length;
             while (clipTime >= frameDuration)
             {
                 clipTime -= frameDuration;
                 framePos++;
-                if (framePos >= clip.Frames.Length)
+                if (framePos >= count)
                 {
                     if (clip.Loops)
                     {
-                        framePos = 0;
+                        framePos = clip.Intro.Length;   // the intro plays once
                     }
                     else
                     {
-                        framePos = clip.Frames.Length - 1;
+                        framePos = count - 1;
                         EndOfClip();
                         break;
                     }
@@ -560,8 +660,9 @@ namespace DesktopCat
         {
             get
             {
-                int index = clip.Frames[Math.Min(framePos, clip.Frames.Length - 1)];
-                return index >= 0 && index < frames.Length ? frames[index] : null;
+                int col = framePos < clip.Intro.Length ? clip.Intro[framePos] : clip.Cols[framePos - clip.Intro.Length];
+                Bitmap image;
+                return frames.TryGetValue("r" + clip.Row + "c" + col, out image) ? image : null;
             }
         }
 
@@ -569,6 +670,7 @@ namespace DesktopCat
         {
             switch (action)
             {
+                case Action.Pounce:
                 case Action.Jump:
                 case Action.Stretch:
                     SetAction(Action.Idle);
@@ -580,11 +682,49 @@ namespace DesktopCat
 
         void Move(double dt, Point mouse)
         {
+            jumpOffset = 0;              // set again by the actions that leave the ground
             switch (action)
             {
                 case Action.Walk:
                     facingLeft = direction < 0;
                     Step(direction * WalkSpeed * dt);
+                    break;
+                case Action.Trot:
+                    facingLeft = direction < 0;
+                    Step(direction * TrotSpeed * dt);
+                    break;
+                case Action.Stalk:
+                    // Creep along low, then spring.
+                    facingLeft = direction < 0;
+                    Step(direction * StalkSpeed * dt);
+                    if (clock >= stalkUntil) StartPounce(PounceSpeed);
+                    break;
+                case Action.Zoom:
+                    // Zoomies: sprint about, doubling back at random, bouncing along.
+                    zoomFlipIn -= dt;
+                    if (zoomFlipIn <= 0)
+                    {
+                        direction = -direction;
+                        zoomFlipIn = 0.35 + Rng.NextDouble() * 0.75;
+                    }
+                    facingLeft = direction < 0;
+                    jumpOffset = Math.Abs(Math.Sin(clock * 13)) * 16;
+                    Step(direction * RunSpeed * 1.6 * dt);
+                    break;
+                case Action.Roll:
+                    // A barrel roll: the leap, with the whole cat turning right over.
+                    jumpT += dt;
+                    double r = Math.Min(1, jumpT / RollDuration);
+                    jumpOffset = RollHeight * (4 * r * (1 - r));
+                    rotation = direction * 360 * r;   // GDI+ turns clockwise for positive
+                    if (r >= 1) SetAction(Action.Idle);
+                    break;
+                case Action.Pounce:
+                    if (lunge != 0)
+                    {
+                        facingLeft = direction < 0;
+                        Step(lunge * dt);
+                    }
                     break;
                 case Action.Run:
                     facingLeft = direction < 0;
@@ -612,18 +752,13 @@ namespace DesktopCat
                     }
                     break;
                 case Action.Jump:
+                    // Crouch first: the arc starts once the wind-up frame is done.
+                    if (framePos < clip.Intro.Length) break;
                     jumpT += dt;
-                    double t = Math.Min(1, jumpT / JumpDuration);
-                    jumpOffset = JumpHeight * (4 * t * (1 - t));
-                    if (t >= 1)
-                    {
-                        jumpOffset = 0;
-                        jumpT = 0;
-                        SetAction(Action.Idle);
-                    }
-                    break;
-                default:
-                    jumpOffset = 0;
+                    double t = Math.Min(1, jumpT / jumpDuration);
+                    jumpOffset = jumpHeight * (4 * t * (1 - t));
+                    if (jumpVX != 0) Step(jumpVX * dt);
+                    if (t >= 1) SetAction(Action.Idle);
                     break;
             }
 
@@ -633,6 +768,15 @@ namespace DesktopCat
                 if (mouse.X < x - 12) facingLeft = true;
                 else if (mouse.X > x + 12) facingLeft = false;
             }
+        }
+
+        /// Spring forward, in the direction the cat is travelling.
+        void StartPounce(double speed)
+        {
+            SetAction(Action.Pounce);
+            if (speed == 0) return;       // on the spot: keep facing where it was
+            facingLeft = direction < 0;
+            lunge = direction * speed;
         }
 
         void Step(double delta)
@@ -664,13 +808,13 @@ namespace DesktopCat
 
         // MARK decisions
 
-        void Decide(double dt)
+        void Decide(double dt, Point mouse)
         {
             decisionIn -= dt;
             if (decisionIn > 0) return;
             decisionIn = 2.5 + Rng.NextDouble() * 4.0;
 
-            if (social != Social.None) return;      // busy with the other cat
+            if (social != Social.None || petting) return;   // busy with the other cat, or being stroked
 
             if (action == Action.Sleep)
             {
@@ -682,7 +826,9 @@ namespace DesktopCat
                 return;
             }
             // Don't interrupt a chase or a one-shot animation.
-            if (action == Action.Chase || action == Action.Jump || action == Action.Stretch) return;
+            if (action == Action.Chase || action == Action.Pounce
+                || action == Action.Jump || action == Action.Stretch
+                || action == Action.Roll) return;
 
             // Drowsy: trot off to the edge and curl up on the taskbar.
             if (mouseStillFor > 16 && Rng.NextDouble() < 0.5)
@@ -696,20 +842,37 @@ namespace DesktopCat
 
             // Two cats on screen: say hello, play, or tag along.
             CatPet other = Partner;
-            if (other != null && cooldown == 0 && clock >= socialCooldown
-                && IsFree && other.IsFree && Rng.NextDouble() < SocialChance)
+            if (other != null && cooldown == 0 && clock >= socialCooldown && IsFree)
             {
-                StartSocial(other);
-                return;
+                if (other.action == Action.Sleep && !other.IsAway && Rng.NextDouble() < 0.4)
+                {
+                    // The other cat is having a nap: go and curl up beside it.
+                    Join(Social.Cuddle, true, 20 + Rng.NextDouble() * 20);
+                    return;
+                }
+                if (other.IsFree && Rng.NextDouble() < SocialChance)
+                {
+                    StartSocial(other);
+                    return;
+                }
             }
 
             // Otherwise, pot about.
             double roll = Rng.NextDouble();
-            if (roll < 0.40) SetAction(Action.Idle);
-            else if (roll < 0.70) { SetAction(Action.Walk); direction = Rng.Next(2) == 0 ? 1 : -1; }
-            else if (roll < 0.82) SetAction(Action.Sit);
-            else if (roll < 0.94) SetAction(Action.Play);
-            else SetAction(Action.Stretch);
+            if (roll < 0.30) SetAction(Action.Idle);
+            else if (roll < 0.52) { SetAction(Action.Walk); direction = Rng.Next(2) == 0 ? 1 : -1; }
+            else if (roll < 0.62) { SetAction(Action.Trot); direction = Rng.Next(2) == 0 ? 1 : -1; }
+            else if (roll < 0.74) SetAction(Action.Sit);
+            else if (roll < 0.82) SetAction(Action.Play);
+            else if (roll < 0.88) SetAction(Action.Stretch);
+            else if (roll < 0.94) { zoomFlipIn = 0.4 + Rng.NextDouble() * 0.6; SetAction(Action.Zoom); }
+            else
+            {
+                // Stalk towards the cursor if it is anywhere near, otherwise at nothing.
+                direction = Math.Abs(mouse.X - x) < 600 ? (mouse.X < x ? -1 : 1) : (Rng.Next(2) == 0 ? 1 : -1);
+                stalkUntil = clock + 1.5 + Rng.NextDouble() * 1.5;
+                SetAction(Action.Stalk);
+            }
         }
 
         void StartSleeping()
@@ -734,14 +897,16 @@ namespace DesktopCat
             {
                 SetAction(Action.Stretch);
             }
-            else if (Rng.NextDouble() < 0.5)
-            {
-                SetAction(Action.Jump);
-                jumpT = 0;
-            }
             else
             {
-                SetAction(Action.Play);
+                switch (Rng.Next(5))
+                {
+                    case 0: SetAction(Action.Jump); break;
+                    case 1: StartPounce(0); break;
+                    case 2: SetAction(Action.Play); break;
+                    case 3: direction = point.X < x ? -1 : 1; SetAction(Action.Roll); break;
+                    default: SetAction(Action.Zoom); break;
+                }
             }
         }
 
@@ -753,9 +918,10 @@ namespace DesktopCat
         {
             get
             {
-                return !IsAway && !pendingSleep && social == Social.None
+                return !IsAway && !pendingSleep && !petting && social == Social.None
                     && action != Action.Sleep && action != Action.Chase
-                    && action != Action.Jump && action != Action.Stretch;
+                    && action != Action.Pounce && action != Action.Jump
+                    && action != Action.Stretch && action != Action.Roll;
             }
         }
 
@@ -767,6 +933,7 @@ namespace DesktopCat
             if (IsAway) return;
             social = kind;
             socialUntil = clock + duration;
+            socialStart = clock;
             isChaser = chaser;
             pendingSleep = false;
             if (kind == Social.Greet)
@@ -778,6 +945,11 @@ namespace DesktopCat
                 direction = Rng.Next(2) == 0 ? 1 : -1;
                 SetAction(Action.Run);
             }
+            else if (kind == Social.Parade)
+            {
+                if (chaser) direction = Rng.Next(2) == 0 ? 1 : -1;
+                SetAction(Action.Trot);
+            }
         }
 
         void StartSocial(CatPet other)
@@ -786,11 +958,13 @@ namespace DesktopCat
             if (Math.Abs(WrappedDx(other.x)) < GreetRange)
             {
                 double roll = Rng.NextDouble();
-                kind = roll < 0.45 ? Social.Greet : roll < 0.80 ? Social.Play : Social.Follow;
+                kind = roll < 0.22 ? Social.Greet : roll < 0.44 ? Social.Play
+                     : roll < 0.60 ? Social.Leapfrog : roll < 0.76 ? Social.Parade
+                     : roll < 0.90 ? Social.Mirror : Social.Follow;
             }
             double duration = 7 + Rng.NextDouble() * 5;
             Join(kind, true, duration);
-            // Greeting and chase take two cats; following does not.
+            // Everything but following takes two cats.
             if (kind != Social.Follow) other.Join(kind, false, duration);
         }
 
@@ -800,11 +974,24 @@ namespace DesktopCat
             social = Social.None;
             socialCooldown = clock + 10 + Rng.NextDouble() * 15;
             if (action == Action.Sit || action == Action.Play
-                || action == Action.Walk || action == Action.Run)
+                || action == Action.Walk || action == Action.Run
+                || action == Action.Trot || action == Action.Zoom || action == Action.Stalk)
             {
                 SetAction(Action.Idle);
             }
             decisionIn = 1;
+        }
+
+        /// Whether the other cat is still part of what this cat is doing.
+        bool Together(CatPet other)
+        {
+            switch (social)
+            {
+                case Social.Follow: return true;
+                // A cat can curl up beside one that is already asleep.
+                case Social.Cuddle: return other.action == Action.Sleep || other.social == Social.Cuddle;
+                default: return other.social == social && other.action != Action.Sleep;
+            }
         }
 
         /// Runs every frame while the cat is doing something with the other cat.
@@ -812,14 +999,12 @@ namespace DesktopCat
         {
             if (social == Social.None) return;
             CatPet other = Partner;
-            if (other == null || other.IsAway || other.action == Action.Sleep
-                || action == Action.Chase
-                || (social != Social.Follow && other.social != social))
+            if (other == null || other.IsAway || action == Action.Chase || !Together(other))
             {
                 EndSocial();                   // the other cat left, or the cursor took over
                 return;
             }
-            if (action == Action.Jump) return; // mid-pounce: finish the leap first
+            if (action == Action.Pounce || action == Action.Jump || action == Action.Roll) return; // mid-leap: finish it first
 
             double dx = WrappedDx(other.x);    // > 0 when the other cat is to the right
             double near = Math.Abs(dx);
@@ -883,8 +1068,7 @@ namespace DesktopCat
                             // Caught it: pounce, and now the other cat does the
                             // chasing. Neither pounces again for a moment, so the cat
                             // that just pounced gets time to run off.
-                            SetAction(Action.Jump);
-                            jumpT = 0;
+                            SetAction(Action.Pounce);
                             isChaser = false;
                             other.isChaser = true;
                             // Each deadline is on its own cat's clock (see `Join`).
@@ -903,6 +1087,104 @@ namespace DesktopCat
                         facingLeft = direction < 0;
                         SetAction(Action.Run);
                         Step(direction * RunSpeed * dt);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+
+                case Social.Leapfrog:
+                    // Take turns: one runs up and vaults over the other, who sits and
+                    // watches. isChaser means "it is my turn to jump".
+                    if (!isChaser)
+                    {
+                        Face(dx);
+                        SetAction(Action.Sit);
+                    }
+                    else if (clock < pounceReadyAt)
+                    {
+                        SetAction(Action.Idle);    // just landed: wait for the other cat's turn
+                        Face(dx);
+                    }
+                    else if (near < w * 0.9)
+                    {
+                        // Carry a cat and a half, so it comes down clear of the other.
+                        SetAction(Action.Jump);
+                        jumpHeight = 150;
+                        jumpDuration = 0.6;
+                        jumpVX = (dx < 0 ? -1 : 1) * w * 1.5 / jumpDuration;
+                        isChaser = false;
+                        other.isChaser = true;
+                        // Each deadline is on its own cat's clock (see Join).
+                        pounceReadyAt = clock + 1.4;
+                        other.pounceReadyAt = other.clock + 1.0;
+                    }
+                    else
+                    {
+                        Approach(dx, near, dt, 0);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+
+                case Social.Cuddle:
+                    // Curl up together for a nap.
+                    if (near > w * 0.85)
+                    {
+                        Approach(dx, near, dt, 0);
+                    }
+                    else if (near < w * 0.5)
+                    {
+                        BackOff(dx, dt);       // on top of each other: take a step back first
+                    }
+                    else
+                    {
+                        Face(dx);
+                        SetAction(Action.Sleep);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+
+                case Social.Parade:
+                    // Trot along side by side, the way the leader goes. Whoever is
+                    // behind hurries to catch up; whoever is ahead waits.
+                    if (!isChaser) direction = other.direction;
+                    double speed = TrotSpeed;
+                    if (near > w * 1.6) speed = dx * direction > 0 ? RunSpeed : 0;
+                    if (speed == 0)
+                    {
+                        SetAction(Action.Idle);
+                        Face(dx);
+                    }
+                    else
+                    {
+                        SetAction(speed == RunSpeed ? Action.Run : Action.Trot);
+                        facingLeft = direction < 0;
+                        Step(direction * speed * dt);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+
+                case Social.Mirror:
+                    // The same moves at the same moment, like a little routine. The
+                    // cat that started it calls the changes.
+                    if (near > w * 1.1)
+                    {
+                        Approach(dx, near, dt, 0);
+                    }
+                    else if (near < w * 0.7)
+                    {
+                        BackOff(dx, dt);
+                    }
+                    else
+                    {
+                        Face(dx);
+                        CatPet lead = isChaser ? this : other;
+                        Action[] moves = { Action.Sit, Action.Play, Action.Jump, Action.Stretch, Action.Play, Action.Pounce };
+                        Action next = moves[(int)((lead.clock - lead.socialStart) / 1.4) % moves.Length];
+                        // Let a move that plays once finish before the next one.
+                        if (action != next && action != Action.Jump
+                            && action != Action.Pounce && action != Action.Stretch)
+                        {
+                            SetAction(next);
+                        }
                     }
                     if (clock >= socialUntil) EndSocial();
                     break;
@@ -957,6 +1239,11 @@ namespace DesktopCat
             // flag would keep the cat from wrapping round the edge and from
             // socialising.
             if (next != Action.Walk && next != Action.Run) pendingSleep = false;
+            // Whatever the last leap or lunge left behind, the new action starts clean.
+            rotation = 0;
+            lunge = 0;
+            jumpVX = 0;
+            if (next == Action.Jump || next == Action.Roll) jumpT = 0;
             previous = CurrentImage;
             action = next;
             clip = Clips.For(next);
@@ -1002,6 +1289,12 @@ namespace DesktopCat
                 matrix.Matrix33 = (float)alpha;
                 attributes.SetColorMatrix(matrix);
 
+                if (rotation != 0)
+                {
+                    paint.TranslateTransform(w / 2f, h / 2f);
+                    paint.RotateTransform((float)rotation);
+                    paint.TranslateTransform(-w / 2f, -h / 2f);
+                }
                 if (facingLeft)
                 {
                     paint.TranslateTransform(w, 0);

@@ -2,29 +2,50 @@ import AppKit
 
 // MARK: - Animation clips
 //
-// The sheet is 8 rows x 6 columns; frame index = row * 6 + column.
+// The sheet is 8 rows of however many columns it was cut into.
 // Row 0 idle · 1 walk · 2 run · 3 sit · 4 sleep · 5 leap · 6 paw · 7 stretch
 
 struct Clip {
-    let frames: [Int]
+    /// Which row of the sheet this clip is cut from.
+    let row: Int
+    /// Columns of that row, in play order.
+    let cols: [Int]
     let fps: Double
     let loops: Bool
+    /// Columns played once before `cols`: the sit-down, the crouch before a leap.
+    var intro: [Int] = []
 }
 
 enum Action {
-    case idle, walk, run, chase, sit, sleep, play, jump, stretch
+    case idle, walk, run, chase, sit, sleep, play, pounce, jump, stretch
+    case trot, stalk, zoom, roll
 
     var clip: Clip {
         switch self {
-        case .idle:    return Clip(frames: [0, 1, 2, 3, 4, 5], fps: 2.4, loops: true)
-        case .walk:    return Clip(frames: [6, 7, 8, 9, 10, 11], fps: 9, loops: true)
-        case .run:     return Clip(frames: [12, 13, 14, 15, 16, 17], fps: 14, loops: true)
-        case .chase:   return Clip(frames: [12, 13, 14, 15, 16, 17], fps: 14, loops: true)
-        case .sit:     return Clip(frames: [19, 20, 21, 22, 23], fps: 2.4, loops: true)
-        case .sleep:   return Clip(frames: [24, 25, 26, 27, 28, 29], fps: 1.6, loops: true)
-        case .play:    return Clip(frames: [36, 37, 38], fps: 5, loops: true)
-        case .jump:    return Clip(frames: [31, 32, 33, 34, 35], fps: 9, loops: false)
-        case .stretch: return Clip(frames: [42, 43, 44, 45], fps: 3.5, loops: false)
+        // Idle, sit, sleep and paw play back and forth, so the loop never
+        // snaps from the last frame to the first. Walk and run are real cycles,
+        // so reversing them would look like moonwalking.
+        case .idle:    return Clip(row: 0, cols: [0, 1, 2, 3, 4, 5, 4, 3, 2, 1], fps: 2.4, loops: true)
+        case .walk:    return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 9, loops: true)
+        case .run:     return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 14, loops: true)
+        case .chase:   return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 14, loops: true)
+        case .sit:     return Clip(row: 3, cols: [1, 2, 3, 4, 5, 4, 3, 2], fps: 2.4, loops: true, intro: [0])
+        case .sleep:   return Clip(row: 4, cols: [0, 1, 2, 3, 4, 5, 4, 3, 2, 1], fps: 1.6, loops: true)
+        // The paw row also holds a lunge (columns 3-5): the pounce.
+        case .play:    return Clip(row: 6, cols: [0, 1, 2, 1], fps: 5, loops: true)
+        case .pounce:  return Clip(row: 6, cols: [3, 4, 5, 5], fps: 8, loops: false)
+        case .jump:    return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 9, loops: false, intro: [0])
+        // Column 3 of the stretch row is the cat mirrored by mistake on the
+        // sheet, so the stretch skips it and eases back out again.
+        case .stretch: return Clip(row: 7, cols: [0, 1, 2, 4, 5, 4, 2, 1], fps: 3.5, loops: false)
+        // The walk cycle played faster, for a brisk trot.
+        case .trot:    return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 13, loops: true)
+        // The two crouch frames of the leap row, crept along: the stalk.
+        case .stalk:   return Clip(row: 5, cols: [5, 0], fps: 1.6, loops: true)
+        // Zoomies: the run cycle at full tilt, with a bounce added in `move`.
+        case .zoom:    return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 20, loops: true)
+        // The leap, played in the air while the view turns the cat right over.
+        case .roll:    return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 7, loops: true)
         }
     }
 }
@@ -37,6 +58,10 @@ enum Social {
     case greet     // walk up to each other, sit nose to nose, paw at each other
     case follow    // trot after the other cat for a while
     case play      // chase and pounce, taking turns at who chases
+    case leapfrog  // take turns vaulting over each other
+    case cuddle    // curl up together for a nap
+    case parade    // trot along side by side
+    case mirror    // the same moves at the same moment, like a little routine
 }
 
 // MARK: - Drawing
@@ -50,6 +75,8 @@ final class PetView: NSView {
     var facingLeft = false
     /// Size multiplier chosen from the menu.
     var scale: CGFloat = 1
+    /// Turn of the whole cat, in radians: the barrel roll.
+    var rotation: CGFloat = 0
 
     override var isOpaque: Bool { false }
 
@@ -59,6 +86,11 @@ final class PetView: NSView {
             guard let image else { return }
             ctx.saveGState()
             ctx.setAlpha(alpha)
+            if rotation != 0 {
+                ctx.translateBy(x: bounds.midX, y: bounds.midY)
+                ctx.rotate(by: rotation)
+                ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
+            }
             if facingLeft {
                 ctx.translateBy(x: bounds.width, y: 0)
                 ctx.scaleBy(x: -1, y: 1)
@@ -76,7 +108,7 @@ final class PetView: NSView {
 
 // MARK: - Which cat
 
-/// The two cats, each with its own sheet of 48 frames.
+/// The two cats, each with its own sheet of frames.
 enum CatSheet: String, CaseIterable {
     case cocoa = "a"      // brown and white coat, blue eyes
     case mango = "b"      // cream coat with orange markings, green eyes
@@ -124,9 +156,11 @@ final class CatPet: NSObject {
 
     // MARK: tuning
     private let walkSpeed: CGFloat = 62
+    private let trotSpeed: CGFloat = 125
     private let runSpeed: CGFloat = 210
-    private let jumpHeight: CGFloat = 120
-    private let jumpDuration: TimeInterval = 0.55
+    private let stalkSpeed: CGFloat = 26
+    private let rollHeight: CGFloat = 90
+    private let rollDuration: TimeInterval = 0.75
     private let fadeDuration: TimeInterval = 0.14
     private let chaseCooldown: TimeInterval = 5
     /// Cat attitude: how often a click actually gets a reaction.
@@ -146,7 +180,8 @@ final class CatPet: NSObject {
     private let view = PetView()
     /// The unscaled size of the biggest frame.
     private var baseSize = CGSize(width: 10, height: 10)
-    private var frames = [CGImage?](repeating: nil, count: 48)
+    /// Keyed "r<row>c<col>", so a sheet cut into more columns just works.
+    private var frames: [String: CGImage] = [:]
     private var action: Action = .idle
     private var clip = Action.idle.clip
     private var clipTime: TimeInterval = 0
@@ -159,6 +194,15 @@ final class CatPet: NSObject {
     private var x: CGFloat = 0            // world x of the cat's feet
     private var jumpOffset: CGFloat = 0
     private var jumpT: TimeInterval = 0
+    /// The arc of the current jump: a leapfrog takes a longer, higher one.
+    private var jumpHeight: CGFloat = 120
+    private var jumpDuration: TimeInterval = 0.55
+    /// Sideways speed while airborne or lunging; 0 for a jump on the spot.
+    private var jumpVX: CGFloat = 0
+    private var lunge: CGFloat = 0
+    private var rotation: CGFloat = 0
+    private var stalkUntil: TimeInterval = 0
+    private var zoomFlipIn: TimeInterval = 0
     private var pendingSleep = false
     private var decisionIn: TimeInterval = 2
     private var cooldown: TimeInterval = 0
@@ -172,10 +216,21 @@ final class CatPet: NSObject {
     private var social: Social = .none
     private var socialUntil: TimeInterval = 0
     private var socialCooldown: TimeInterval = 0
+    /// When the current session began: the mirror routine is timed off the
+    /// cat that started it, so both cats change move at the same moment.
+    private var socialStart: TimeInterval = 0
     /// In a game of chase, whether this cat is the one doing the chasing.
     private var isChaser = false
     /// In a game of chase, when the next pounce is allowed.
     private var pounceReadyAt: TimeInterval = 0
+
+    /// The button is down on the cat (it might be a stroke rather than a click).
+    private var pressing = false
+    private var pressPoint = CGPoint.zero
+    private var pressAt: TimeInterval = 0
+    /// Being stroked: the cat settles down, and dozes off if it goes on.
+    private var petting = false
+    private var pettedFor: TimeInterval = 0
 
     /// Timers: the animation loop, the pending single-click reaction, and the
     /// wake-up after the cat has been sent away.
@@ -222,27 +277,22 @@ final class CatPet: NSObject {
     private func loadFrames() {
         // Frames live in Resources/Frames; a bundled folder keeps that layout,
         // but a flattened copy still has to work, so look in both places.
-        var images: [String: CGImage] = [:]
         let urls = (Bundle.main.urls(forResourcesWithExtension: "png", subdirectory: "Frames") ?? [])
             + (Bundle.main.urls(forResourcesWithExtension: "png", subdirectory: nil) ?? [])
         for url in urls {
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+            // "a_r3c2.png" -> "r3c2"
+            let name = url.deletingPathExtension().lastPathComponent
+            guard name.hasPrefix(sheet.prefix),
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
-            images[url.lastPathComponent] = img
+            frames[String(name.dropFirst(sheet.prefix.count))] = img
         }
-        // Sheet order: row * 6 + column.
-        for row in 0..<8 {
-            for col in 0..<6 {
-                if let img = images["\(sheet.prefix)r\(row)c\(col).png"] { frames[row * 6 + col] = img }
-            }
-        }
-        let loaded = frames.compactMap { $0 }
-        guard !loaded.isEmpty else {
+        guard !frames.isEmpty else {
             NSLog("CatPet: no frames found in the bundle for \(sheet)")
             return
         }
-        let w = CGFloat(loaded.map(\.width).max() ?? 1)
-        let h = CGFloat(loaded.map(\.height).max() ?? 1)
+        let w = CGFloat(frames.values.map(\.width).max() ?? 1)
+        let h = CGFloat(frames.values.map(\.height).max() ?? 1)
         baseSize = CGSize(width: w, height: h)
         setScale(view.scale)
     }
@@ -255,7 +305,7 @@ final class CatPet: NSObject {
     }
 
     var statusImage: NSImage? {
-        guard let first = frames.compactMap({ $0 }).first else { return nil }
+        guard let first = frames["r0c0"] else { return nil }
         return NSImage(cgImage: first, size: NSSize(width: 18, height: 18))
     }
 
@@ -289,6 +339,10 @@ final class CatPet: NSObject {
                     && hypot(p.x - self.lastClickPoint.x, p.y - self.lastClickPoint.y) < 14)
             self.lastClickAt = now
             self.lastClickPoint = p
+            // Held down rather than clicked: `stroke` turns that into petting.
+            self.pressing = true
+            self.pressPoint = p
+            self.pressAt = self.clock
             if isDouble {
                 self.reactTimer?.invalidate()
                 self.reactTimer = nil
@@ -298,6 +352,8 @@ final class CatPet: NSObject {
                 self.reactTimer?.invalidate()
                 let t = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
                     self?.reactTimer = nil
+                    // Still held: a stroke, which `stroke` picks up from here.
+                    guard self?.pressing == false else { return }
                     self?.react(to: p)
                 }
                 RunLoop.main.add(t, forMode: .common)
@@ -400,11 +456,12 @@ final class CatPet: NSObject {
         // A darting cursor is worth chasing.
         if moved / dt > 450 { dartUntil = clock + 1.5 }
 
+        stroke(mouse, dt)
         advanceClip(dt)
         move(dt, mouse: mouse)
-        if cooldown == 0, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
+        if cooldown == 0, !petting, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
             switch action {
-            case .idle, .walk, .sit, .play:
+            case .idle, .walk, .trot, .sit, .play, .stalk, .zoom:
                 // Less chasing: most of the time the cursor isn't worth it.
                 // The cooldown is spent either way, or this rolls every frame.
                 cooldown = chaseCooldown
@@ -428,17 +485,44 @@ final class CatPet: NSObject {
         CGPoint(x: mouse.x + targetOffset, y: mouse.y)
     }
 
+    /// Holding the button down on the cat is a stroke, not a click: the cat
+    /// settles down, and if it goes on long enough it dozes off.
+    private func stroke(_ mouse: CGPoint, _ dt: TimeInterval) {
+        if pressing, NSEvent.pressedMouseButtons & 1 == 0 {
+            pressing = false
+            if petting {
+                petting = false
+                if action == .sit { setAction(.idle) }
+                decisionIn = 1
+            }
+        }
+        guard pressing else { return }
+        if !petting, clock - pressAt > 0.6,
+           catRect.insetBy(dx: -12, dy: -12).contains(mouse),
+           hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) < 60 {
+            petting = true
+            pettedFor = 0
+            endSocial()                    // a stroke comes before the other cat
+            setAction(.sit)
+        }
+        if petting {
+            pettedFor += dt
+            if pettedFor > 6, action == .sit { setAction(.sleep) }
+        }
+    }
+
     private func advanceClip(_ dt: TimeInterval) {
         clipTime += dt
         let frameDuration = 1.0 / clip.fps
+        let count = clip.intro.count + clip.cols.count
         while clipTime >= frameDuration {
             clipTime -= frameDuration
             framePos += 1
-            if framePos >= clip.frames.count {
+            if framePos >= count {
                 if clip.loops {
-                    framePos = 0
+                    framePos = clip.intro.count      // the intro plays once
                 } else {
-                    framePos = clip.frames.count - 1
+                    framePos = count - 1
                     endOfClip()
                     break
                 }
@@ -452,13 +536,13 @@ final class CatPet: NSObject {
     }
 
     private var currentImage: CGImage? {
-        let index = clip.frames[min(framePos, clip.frames.count - 1)]
-        return frames.indices.contains(index) ? frames[index] : nil
+        let col = framePos < clip.intro.count ? clip.intro[framePos] : clip.cols[framePos - clip.intro.count]
+        return frames["r\(clip.row)c\(col)"]
     }
 
     private func endOfClip() {
         switch action {
-        case .jump, .stretch: setAction(.idle)
+        case .pounce, .jump, .stretch: setAction(.idle)
         default: break
         }
     }
@@ -466,10 +550,41 @@ final class CatPet: NSObject {
     // MARK: movement
 
     private func move(_ dt: TimeInterval, mouse: CGPoint) {
+        jumpOffset = 0                   // set again by the actions that leave the ground
         switch action {
         case .walk:
             facingLeft = direction < 0
             step(direction * walkSpeed * CGFloat(dt))
+        case .trot:
+            facingLeft = direction < 0
+            step(direction * trotSpeed * CGFloat(dt))
+        case .stalk:
+            // Creep along low, then spring.
+            facingLeft = direction < 0
+            step(direction * stalkSpeed * CGFloat(dt))
+            if clock >= stalkUntil { startPounce(speed: pounceSpeed) }
+        case .zoom:
+            // Zoomies: sprint about, doubling back at random, bouncing along.
+            zoomFlipIn -= dt
+            if zoomFlipIn <= 0 {
+                direction = -direction
+                zoomFlipIn = Double.random(in: 0.35...1.1)
+            }
+            facingLeft = direction < 0
+            jumpOffset = abs(sin(clock * 13)) * 16
+            step(direction * runSpeed * 1.6 * CGFloat(dt))
+        case .roll:
+            // A barrel roll: the leap, with the whole cat turning right over.
+            jumpT += dt
+            let t = min(1, jumpT / rollDuration)
+            jumpOffset = rollHeight * CGFloat(4 * t * (1 - t))
+            rotation = -direction * .pi * 2 * CGFloat(t)
+            if t >= 1 { setAction(.idle) }
+        case .pounce:
+            if lunge != 0 {
+                facingLeft = direction < 0
+                step(lunge * CGFloat(dt))
+            }
         case .run:
             facingLeft = direction < 0
             step(direction * runSpeed * CGFloat(dt))
@@ -491,22 +606,29 @@ final class CatPet: NSObject {
                 setAction(.play)
             }
         case .jump:
+            // Crouch first: the arc starts once the wind-up frame is done.
+            guard framePos >= clip.intro.count else { break }
             jumpT += dt
             let t = min(1, jumpT / jumpDuration)
             jumpOffset = jumpHeight * CGFloat(4 * t * (1 - t))
-            if t >= 1 {
-                jumpOffset = 0
-                jumpT = 0
-                setAction(.idle)
-            }
+            if jumpVX != 0 { step(jumpVX * CGFloat(dt)) }
+            if t >= 1 { setAction(.idle) }
         default:
-            jumpOffset = 0
+            break
         }
 
         // Turn to face the cursor when standing still.
         if action == .idle || action == .sit || action == .sleep {
             if mouse.x < x - 12 { facingLeft = true } else if mouse.x > x + 12 { facingLeft = false }
         }
+    }
+
+    /// Spring forward, in the direction the cat is travelling.
+    private func startPounce(speed: CGFloat) {
+        setAction(.pounce)
+        guard speed != 0 else { return }  // on the spot: keep facing where it was
+        facingLeft = direction < 0
+        lunge = direction * speed
     }
 
     private func step(_ delta: CGFloat) {
@@ -552,7 +674,7 @@ final class CatPet: NSObject {
         guard decisionIn <= 0 else { return }
         decisionIn = Double.random(in: 2.5...6.5)
 
-        if social != .none { return }      // busy with the other cat
+        if social != .none || petting { return }      // busy with the other cat, or being stroked
 
         if action == .sleep {
             if mouseStillFor < 1.0 {
@@ -562,7 +684,8 @@ final class CatPet: NSObject {
             return
         }
         // Don't interrupt a chase or a one-shot animation.
-        if action == .chase || action == .jump || action == .stretch { return }
+        if action == .chase || action == .pounce || action == .jump
+            || action == .stretch || action == .roll { return }
 
         // Drowsy: trot off to the edge and curl up on the taskbar.
         if mouseStillFor > 16, Double.random(in: 0...1) < 0.5 {
@@ -574,19 +697,32 @@ final class CatPet: NSObject {
         }
 
         // Two cats on screen: say hello, play, or tag along.
-        if let other = partner, cooldown == 0, clock >= socialCooldown,
-           isFree, other.isFree, Double.random(in: 0...1) < socialChance {
-            startSocial(with: other)
-            return
+        if let other = partner, cooldown == 0, clock >= socialCooldown, isFree {
+            if other.action == .sleep, !other.isAway, Double.random(in: 0...1) < 0.4 {
+                // The other cat is having a nap: go and curl up beside it.
+                join(.cuddle, chaser: true, for: Double.random(in: 20...40))
+                return
+            }
+            if other.isFree, Double.random(in: 0...1) < socialChance {
+                startSocial(with: other)
+                return
+            }
         }
 
         // Otherwise, pot about.
         switch Double.random(in: 0...1) {
-        case ..<0.40: setAction(.idle)
-        case ..<0.70: setAction(.walk); direction = Bool.random() ? 1 : -1
-        case ..<0.82: setAction(.sit)
-        case ..<0.94: setAction(.play)
-        default:     setAction(.stretch)
+        case ..<0.30: setAction(.idle)
+        case ..<0.52: setAction(.walk); direction = Bool.random() ? 1 : -1
+        case ..<0.62: setAction(.trot); direction = Bool.random() ? 1 : -1
+        case ..<0.74: setAction(.sit)
+        case ..<0.82: setAction(.play)
+        case ..<0.88: setAction(.stretch)
+        case ..<0.94: zoomFlipIn = Double.random(in: 0.4...1.0); setAction(.zoom)
+        default:
+            // Stalk towards the cursor if it is anywhere near, otherwise at nothing.
+            direction = abs(mouse.x - x) < 600 ? (mouse.x < x ? -1 : 1) : (Bool.random() ? 1 : -1)
+            stalkUntil = clock + Double.random(in: 1.5...3)
+            setAction(.stalk)
         }
     }
 
@@ -607,11 +743,14 @@ final class CatPet: NSObject {
         facingLeft = point.x < x
         if action == .sleep {
             setAction(.stretch)
-        } else if Double.random(in: 0...1) < 0.5 {
-            setAction(.jump)
-            jumpT = 0
         } else {
-            setAction(.play)
+            switch Int.random(in: 0..<5) {
+            case 0: setAction(.jump)
+            case 1: startPounce(speed: 0)
+            case 2: setAction(.play)
+            case 3: direction = point.x < x ? -1 : 1; setAction(.roll)
+            default: setAction(.zoom)
+            }
         }
     }
 
@@ -620,9 +759,9 @@ final class CatPet: NSObject {
     /// True while this cat can be socialised with: on screen, awake, not
     /// already busy with the other cat, and not mid one-shot animation.
     var isFree: Bool {
-        !isAway && !pendingSleep && social == .none
+        !isAway && !pendingSleep && !petting && social == .none
             && action != .sleep && action != .chase
-            && action != .jump && action != .stretch
+            && action != .pounce && action != .jump && action != .stretch && action != .roll
     }
 
     /// The other cat has started something: take part in it. The length is
@@ -632,27 +771,27 @@ final class CatPet: NSObject {
         guard !isAway else { return }
         social = kind
         socialUntil = clock + duration
+        socialStart = clock
         isChaser = chaser
         pendingSleep = false
         switch kind {
         case .greet: setAction(.walk)
         case .play:  direction = Bool.random() ? 1 : -1; setAction(.run)
-        case .follow, .none: break
+        case .parade: if chaser { direction = Bool.random() ? 1 : -1 }; setAction(.trot)
+        case .follow, .none, .leapfrog, .cuddle, .mirror: break
         }
     }
 
     private func startSocial(with other: CatPet) {
         var kind = Social.follow        // too far apart to say hello: catch up first
         if abs(wrappedDx(to: other.x)) < greetRange {
-            switch Double.random(in: 0...1) {
-            case ..<0.45: kind = .greet
-            case ..<0.80: kind = .play
-            default:     kind = .follow
-            }
+            let roll = Double.random(in: 0...1)
+            kind = roll < 0.22 ? .greet : roll < 0.44 ? .play : roll < 0.60 ? .leapfrog
+                 : roll < 0.76 ? .parade : roll < 0.90 ? .mirror : .follow
         }
         let duration = Double.random(in: 7...12)
         join(kind, chaser: true, for: duration)
-        // Greeting and chase take two cats; following does not.
+        // Everything but following takes two cats.
         if kind != .follow { other.join(kind, chaser: false, for: duration) }
     }
 
@@ -660,22 +799,31 @@ final class CatPet: NSObject {
         guard social != .none else { return }
         social = .none
         socialCooldown = clock + Double.random(in: 10...25)
-        if action == .sit || action == .play || action == .walk || action == .run {
+        if action == .sit || action == .play || action == .walk || action == .run
+            || action == .trot || action == .zoom || action == .stalk {
             setAction(.idle)
         }
         decisionIn = 1
     }
 
+    /// Whether the other cat is still part of what this cat is doing.
+    private func together(with other: CatPet) -> Bool {
+        switch social {
+        case .follow: return true
+        // A cat can curl up beside one that is already asleep.
+        case .cuddle: return other.action == .sleep || other.social == .cuddle
+        default:     return other.social == social && other.action != .sleep
+        }
+    }
+
     /// Runs every frame while the cat is doing something with the other cat.
     private func socialStep(_ dt: TimeInterval) {
         guard social != .none else { return }
-        guard let other = partner, !other.isAway, other.action != .sleep,
-              action != .chase,
-              social == .follow || other.social == social else {
+        guard let other = partner, !other.isAway, action != .chase, together(with: other) else {
             endSocial()                 // the other cat left, or the cursor took over
             return
         }
-        if action == .jump { return }   // mid-pounce: finish the leap first
+        if action == .pounce || action == .jump || action == .roll { return }   // mid-leap: finish it first
 
         let dx = wrappedDx(to: other.x) // > 0 when the other cat is to the right
         let near = abs(dx)
@@ -721,8 +869,7 @@ final class CatPet: NSObject {
                     // Caught it: pounce, and now the other cat does the
                     // chasing. Neither pounces again for a moment, so the cat
                     // that just pounced gets time to run off.
-                    setAction(.jump)
-                    jumpT = 0
+                    setAction(.pounce)
                     isChaser = false
                     other.isChaser = true
                     // Each deadline is on its own cat's clock (see `join`).
@@ -737,6 +884,80 @@ final class CatPet: NSObject {
                 facingLeft = direction < 0
                 setAction(.run)
                 step(direction * runSpeed * CGFloat(dt))
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .leapfrog:
+            // Take turns: one runs up and vaults over the other, who sits and
+            // watches. `isChaser` means "it is my turn to jump".
+            if !isChaser {
+                face(dx)
+                setAction(.sit)
+            } else if clock < pounceReadyAt {
+                setAction(.idle)         // just landed: wait for the other cat's turn
+                face(dx)
+            } else if near < width * 0.9 {
+                // Carry a cat and a half, so it comes down clear of the other.
+                setAction(.jump)
+                jumpHeight = 150
+                jumpDuration = 0.6
+                jumpVX = (dx < 0 ? -1 : 1) * width * 1.5 / jumpDuration
+                isChaser = false
+                other.isChaser = true
+                // Each deadline is on its own cat's clock (see `join`).
+                pounceReadyAt = clock + 1.4
+                other.pounceReadyAt = other.clock + 1.0
+            } else {
+                approach(dx, near, dt)
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .cuddle:
+            // Curl up together for a nap.
+            if near > width * 0.85 {
+                approach(dx, near, dt)
+            } else if near < width * 0.5 {
+                backOff(dx, dt)          // on top of each other: take a step back first
+            } else {
+                face(dx)
+                setAction(.sleep)
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .parade:
+            // Trot along side by side, the way the leader goes. Whoever is
+            // behind hurries to catch up; whoever is ahead waits.
+            if !isChaser { direction = other.direction }
+            var speed = trotSpeed
+            if near > width * 1.6 {
+                speed = dx * direction > 0 ? runSpeed : 0
+            }
+            if speed == 0 {
+                setAction(.idle)
+                face(dx)
+            } else {
+                setAction(speed == runSpeed ? .run : .trot)
+                facingLeft = direction < 0
+                step(direction * speed * CGFloat(dt))
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .mirror:
+            // The same moves at the same moment, like a little routine. The
+            // cat that started it calls the changes.
+            if near > width * 1.1 {
+                approach(dx, near, dt)
+            } else if near < width * 0.7 {
+                backOff(dx, dt)
+            } else {
+                face(dx)
+                let lead = isChaser ? self : other
+                let moves: [Action] = [.sit, .play, .jump, .stretch, .play, .pounce]
+                let next = moves[Int((lead.clock - lead.socialStart) / 1.4) % moves.count]
+                // Let a move that plays once finish before the next one.
+                if action != next, action != .jump, action != .pounce, action != .stretch {
+                    setAction(next)
+                }
             }
             if clock >= socialUntil { endSocial() }
 
@@ -786,6 +1007,11 @@ final class CatPet: NSObject {
         // else (a chase, a click, the other cat) cancels the trip, or the flag
         // would keep the cat from wrapping round the edge and from socialising.
         if next != .walk && next != .run { pendingSleep = false }
+        // Whatever the last leap or lunge left behind, the new action starts clean.
+        rotation = 0
+        lunge = 0
+        jumpVX = 0
+        if next == .jump || next == .roll { jumpT = 0 }
         view.previous = currentImage
         action = next
         clip = next.clip
@@ -800,6 +1026,7 @@ final class CatPet: NSObject {
 
     private func placeWindow() {
         view.facingLeft = facingLeft
+        view.rotation = rotation
         let size = window.frame.size
         let feetY = Self.floor(at: x) + 2 + jumpOffset
         // The frame is drawn bottom-aligned, so the window's bottom edge is the

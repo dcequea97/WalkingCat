@@ -1,6 +1,7 @@
 // Extracts animation frames from a cat sprite sheet:
-//   - detects the 8x6 grid from the artwork itself (the sheet's rows/columns are
-//     not a uniform grid, so cell bounds are found from the content bands)
+//   - detects the grid from the artwork itself: 8 rows (the animations) and
+//     however many columns the sheet was drawn with (the sheet's rows/columns
+//     are not a uniform grid, so cell bounds are found from the content bands)
 //   - knocks out the gray backdrop and its soft drop shadow, keeping the cat's
 //     near-black outline, warm fur, pink ears and blue eyes
 //   - trims each frame to its opaque bounds and writes
@@ -122,7 +123,7 @@ let colBands = bands(colCount, minGap: 20)
 let rowBands = bands(rowCount, minGap: 12)
 print("cols: \(colBands.map { "\($0.0)-\($0.1)" }.joined(separator: " "))")
 print("rows: \(rowBands.map { "\($0.0)-\($0.1)" }.joined(separator: " "))")
-guard colBands.count == 6, rowBands.count == 8 else { print("unexpected grid: \(colBands.count)x\(rowBands.count)"); exit(1) }
+guard colBands.count >= 2, rowBands.count == 8 else { print("unexpected grid: \(colBands.count)x\(rowBands.count) (want 8 rows)"); exit(1) }
 
 try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
