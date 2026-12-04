@@ -102,6 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pet.start()
         }
 
+        // Two cats on screen: they know about each other.
+        if pets.count == 2 {
+            pets[0].partner = pets[1]
+            pets[1].partner = pets[0]
+        }
+
         statusItem?.button?.image = pets.first?.statusImage
         refreshMenu()
     }

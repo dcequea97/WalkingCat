@@ -63,6 +63,18 @@ Your choice of cats is remembered between launches.
 | Sit / play / stretch | idle behaviour, and after waking up |
 | Sleep | you leave the mouse alone for a while — it trots to the edge and curls up |
 | Disappears | **double click** the cat — it goes away for 15 to 45 minutes |
+| Greets | two cats on screen: they walk up to each other, sit nose to nose, and paw at each other |
+| Follows | one cat trots after the other for a while (it catches up first if they are far apart) |
+| Plays | one cat chases the other and pounces when it catches it; then the other one chases |
+
+With both cats on screen they do these things together every so often, as
+long as neither is asleep, away, or chasing your cursor. Clicking a cat, or
+sending it away, ends whatever the two were doing.
+
+`swift Tools/socialcheck.swift [seconds]` watches the two cats and fails if
+they never get close to each other (needs `defaults write com.local.desktopcat
+catChoice -int 2` and the app running). Move the mouse now and then while it
+runs, or the cats go to bed and it fails for the wrong reason.
 
 Clicks pass straight through the cat to whatever is underneath, so it never
 interrupts what you are doing. It draws above every window and the Dock, and
@@ -99,6 +111,7 @@ Tools/extract_frames.swift  cuts a sprite sheet into frames
 Tools/make_icon.swift       draws the app icon from two sprite frames
 Tools/make_iconset.sh       turns that master into the .icns
 Tools/petclick.swift        clicks the pet where it is, for testing
+Tools/socialcheck.swift     checks that two cats seek each other out
 Windows/DesktopCat.cs       Windows port: same behaviour, WinForms + tray icon
 Windows/build.bat           builds it with the built-in C# compiler
 Windows/app.manifest        marks the app DPI-aware so the cat isn't stretched

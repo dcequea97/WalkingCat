@@ -3,7 +3,7 @@
 import Foundation
 import CoreGraphics
 
-let owner = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "DesktopCat"
+let owner = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Desktop Cat"
 let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .optionIncludingWindow], kCGNullWindowID) as? [[String: Any]] ?? []
 var found = false
 for w in list {

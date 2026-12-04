@@ -29,6 +29,16 @@ enum Action {
     }
 }
 
+// MARK: - Cat-to-cat behaviour
+
+/// What a cat is doing with the other cat, if anything.
+enum Social {
+    case none
+    case greet     // walk up to each other, sit nose to nose, paw at each other
+    case follow    // trot after the other cat for a while
+    case play      // chase and pounce, taking turns at who chases
+}
+
 // MARK: - Drawing
 
 /// Draws the current frame (cross-faded from the previous one) and mirrors it
@@ -119,6 +129,12 @@ final class CatPet: NSObject {
     private let jumpDuration: TimeInterval = 0.55
     private let fadeDuration: TimeInterval = 0.14
     private let chaseCooldown: TimeInterval = 5
+    /// Cat attitude: how often a click actually gets a reaction.
+    private let attentionChance: Double = 0.3
+    private let pounceSpeed: CGFloat = 300
+    private let socialChance: Double = 0.6
+    /// Further apart than this the cats can't see each other, so they only follow.
+    private let greetRange: CGFloat = 520
 
     // MARK: state
     private let sheet: CatSheet
@@ -148,6 +164,16 @@ final class CatPet: NSObject {
     private var dartUntil: TimeInterval = 0
     private var clock: TimeInterval = 0
     private var lastMouse = NSEvent.mouseLocation
+
+    /// The other cat, when two are on screen.
+    weak var partner: CatPet?
+    private var social: Social = .none
+    private var socialUntil: TimeInterval = 0
+    private var socialCooldown: TimeInterval = 0
+    /// In a game of chase, whether this cat is the one doing the chasing.
+    private var isChaser = false
+    /// In a game of chase, when the next pounce is allowed.
+    private var pounceReadyAt: TimeInterval = 0
 
     /// Timers: the animation loop, the pending single-click reaction, and the
     /// wake-up after the cat has been sent away.
@@ -310,6 +336,7 @@ final class CatPet: NSObject {
     func vanish() {
         guard !isAway else { return }
         isAway = true
+        social = .none
         let away = TimeInterval.random(in: 15 * 60 ... 45 * 60)
         awayUntil = Date().addingTimeInterval(away)
         reactTimer?.invalidate()
@@ -385,6 +412,7 @@ final class CatPet: NSObject {
             }
         }
         decide(dt, mouse: mouse)
+        socialStep(dt)
         placeWindow()
     }
 
@@ -518,6 +546,8 @@ final class CatPet: NSObject {
         guard decisionIn <= 0 else { return }
         decisionIn = Double.random(in: 2.5...6.5)
 
+        if social != .none { return }      // busy with the other cat
+
         if action == .sleep {
             if mouseStillFor < 1.0 {
                 pendingSleep = false
@@ -537,6 +567,13 @@ final class CatPet: NSObject {
             return
         }
 
+        // Two cats on screen: say hello, play, or tag along.
+        if let other = partner, cooldown == 0, clock >= socialCooldown,
+           isFree, other.isFree, Double.random(in: 0...1) < socialChance {
+            startSocial(with: other)
+            return
+        }
+
         // Otherwise, pot about.
         switch Double.random(in: 0...1) {
         case ..<0.40: setAction(.idle)
@@ -553,6 +590,13 @@ final class CatPet: NSObject {
     }
 
     private func react(to point: CGPoint) {
+        // Cat attitude: most of the time a click is beneath its notice. It
+        // glances over and carries on with whatever it was doing.
+        guard Double.random(in: 0...1) < attentionChance else {
+            facingLeft = point.x < x
+            return
+        }
+        endSocial()                       // the user always comes first
         cooldown = 1.5
         facingLeft = point.x < x
         if action == .sleep {
@@ -563,6 +607,169 @@ final class CatPet: NSObject {
         } else {
             setAction(.play)
         }
+    }
+
+    // MARK: cat-to-cat
+
+    /// True while this cat can be socialised with: on screen, awake, not
+    /// already busy with the other cat, and not mid one-shot animation.
+    var isFree: Bool {
+        !isAway && !pendingSleep && social == .none
+            && action != .sleep && action != .chase
+            && action != .jump && action != .stretch
+    }
+
+    /// The other cat has started something: take part in it. The length is
+    /// given rather than an end time, so each cat's own clock decides when it
+    /// ends.
+    func join(_ kind: Social, chaser: Bool, for duration: TimeInterval) {
+        guard !isAway else { return }
+        social = kind
+        socialUntil = clock + duration
+        isChaser = chaser
+        pendingSleep = false
+        switch kind {
+        case .greet: setAction(.walk)
+        case .play:  direction = Bool.random() ? 1 : -1; setAction(.run)
+        case .follow, .none: break
+        }
+    }
+
+    private func startSocial(with other: CatPet) {
+        var kind = Social.follow        // too far apart to say hello: catch up first
+        if abs(wrappedDx(to: other.x)) < greetRange {
+            switch Double.random(in: 0...1) {
+            case ..<0.45: kind = .greet
+            case ..<0.80: kind = .play
+            default:     kind = .follow
+            }
+        }
+        let duration = Double.random(in: 7...12)
+        join(kind, chaser: true, for: duration)
+        // Greeting and chase take two cats; following does not.
+        if kind != .follow { other.join(kind, chaser: false, for: duration) }
+    }
+
+    private func endSocial() {
+        guard social != .none else { return }
+        social = .none
+        socialCooldown = clock + Double.random(in: 10...25)
+        if action == .sit || action == .play || action == .walk || action == .run {
+            setAction(.idle)
+        }
+        decisionIn = 1
+    }
+
+    /// Runs every frame while the cat is doing something with the other cat.
+    private func socialStep(_ dt: TimeInterval) {
+        guard social != .none else { return }
+        guard let other = partner, !other.isAway, other.action != .sleep,
+              action != .chase,
+              social == .follow || other.social == social else {
+            endSocial()                 // the other cat left, or the cursor took over
+            return
+        }
+        if action == .jump { return }   // mid-pounce: finish the leap first
+
+        let dx = wrappedDx(to: other.x) // > 0 when the other cat is to the right
+        let near = abs(dx)
+        let width = window.frame.width
+
+        switch social {
+        case .greet:
+            if action == .sit {
+                face(dx)
+                if clock >= socialUntil { setAction(.play); socialUntil = clock + 2.4 }
+            } else if action == .play {
+                face(dx)
+                if clock >= socialUntil { endSocial() }
+            } else if near > width * 0.9 {
+                approach(dx, near, dt)
+            } else if near < width * 0.6 {
+                backOff(dx, dt)          // on top of each other: take a step back first
+            } else {
+                setAction(.sit)         // nose to nose
+                socialUntil = clock + 1.6
+            }
+
+        case .follow:
+            // Two thresholds (stop at 1.2 widths, set off again at 2), or the
+            // follower flips between walking and idling every frame.
+            let moving = action == .walk || action == .run
+            if near > width * (moving ? 1.2 : 2.0) {
+                approach(dx, near, dt)
+            } else {
+                if moving { setAction(.idle) }
+                face(dx)
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .play:
+            if isChaser {
+                if clock < pounceReadyAt {
+                    // One of them has just pounced: catch its breath and watch
+                    // the other cat run off.
+                    setAction(.idle)
+                    face(dx)
+                } else if near <= width * 0.7 {
+                    // Caught it: pounce, and now the other cat does the
+                    // chasing. Neither pounces again for a moment, so the cat
+                    // that just pounced gets time to run off.
+                    setAction(.jump)
+                    jumpT = 0
+                    isChaser = false
+                    other.isChaser = true
+                    // Each deadline is on its own cat's clock (see `join`).
+                    pounceReadyAt = clock + 1.5
+                    other.pounceReadyAt = other.clock + 1.5
+                } else {
+                    approach(dx, near, dt, speed: pounceSpeed)
+                }
+            } else {
+                // Being chased: keep running, and never through the chaser.
+                if (dx < 0 && direction < 0) || (dx > 0 && direction > 0) { direction = -direction }
+                facingLeft = direction < 0
+                setAction(.run)
+                step(direction * runSpeed * CGFloat(dt))
+            }
+            if clock >= socialUntil { endSocial() }
+
+        case .none:
+            break
+        }
+    }
+
+    /// Trot (or run, if it is a long way off) towards the other cat.
+    private func approach(_ dx: CGFloat, _ distance: CGFloat, _ dt: TimeInterval, speed: CGFloat = 0) {
+        direction = dx < 0 ? -1 : 1
+        facingLeft = direction < 0
+        let fast = speed > 0 || distance > 320
+        setAction(fast ? .run : .walk)
+        step(direction * (speed > 0 ? speed : fast ? runSpeed : walkSpeed) * CGFloat(dt))
+    }
+
+    /// Too close together: step back, still looking at the other cat.
+    private func backOff(_ dx: CGFloat, _ dt: TimeInterval) {
+        direction = dx < 0 ? 1 : -1
+        facingLeft = dx < 0
+        setAction(.walk)
+        step(direction * walkSpeed * CGFloat(dt))
+    }
+
+    private func face(_ dx: CGFloat) {
+        if abs(dx) > 4 { facingLeft = dx < 0 }
+    }
+
+    /// Horizontal distance to the other cat measured the short way round the
+    /// wrap-around, so the cats take the nearest way to each other.
+    private func wrappedDx(to otherX: CGFloat) -> CGFloat {
+        let b = bounds
+        let span = b.hi - b.lo
+        var dx = otherX - x
+        if span > 1 {
+            if dx > span / 2 { dx -= span } else if dx < -span / 2 { dx += span }
+        }
+        return dx
     }
 
     // MARK: transitions

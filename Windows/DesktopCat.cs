@@ -33,6 +33,11 @@ namespace DesktopCat
 
     enum Action { Idle, Walk, Run, Chase, Sit, Sleep, Play, Jump, Stretch }
 
+    // MARK: cat-to-cat behaviour
+
+    /// What a cat is doing with the other cat, if anything.
+    enum Social { None, Greet, Follow, Play }
+
     static class Clips
     {
         public static Clip For(Action a)
@@ -182,6 +187,12 @@ namespace DesktopCat
         const double JumpDuration = 0.55;
         const double FadeDuration = 0.14;
         const double ChaseCooldown = 5;
+        /// Cat attitude: how often a click actually gets a reaction.
+        const double AttentionChance = 0.3;
+        const double PounceSpeed = 300;
+        const double SocialChance = 0.6;
+        /// Further apart than this the cats can't see each other, so they only follow.
+        const double GreetRange = 520;
         const int VK_LBUTTON = 0x01;
         const int VK_RBUTTON = 0x02;
 
@@ -225,6 +236,16 @@ namespace DesktopCat
         double clock;
         double lastTick;
         Point lastMouse;
+
+        /// The other cat, when two are on screen.
+        public CatPet Partner;
+        Social social = Social.None;
+        double socialUntil;
+        double socialCooldown;
+        /// In a game of chase, whether this cat is the one doing the chasing.
+        bool isChaser;
+        /// In a game of chase, when the next pounce is allowed.
+        double pounceReadyAt;
 
         bool lastLeft, lastRight;
         double lastClickAt;
@@ -349,6 +370,7 @@ namespace DesktopCat
         {
             if (IsAway) return;
             IsAway = true;
+            social = Social.None;
             double away = 15 * 60 + Rng.NextDouble() * 30 * 60;
             AwayUntil = DateTime.Now.AddSeconds(away);
             reactTimer.Stop();
@@ -450,6 +472,7 @@ namespace DesktopCat
                 }
             }
             Decide(dt);
+            SocialStep(dt);
             Place();
         }
 
@@ -640,6 +663,8 @@ namespace DesktopCat
             if (decisionIn > 0) return;
             decisionIn = 2.5 + Rng.NextDouble() * 4.0;
 
+            if (social != Social.None) return;      // busy with the other cat
+
             if (action == Action.Sleep)
             {
                 if (mouseStillFor < 1.0)
@@ -662,6 +687,15 @@ namespace DesktopCat
                 return;
             }
 
+            // Two cats on screen: say hello, play, or tag along.
+            CatPet other = Partner;
+            if (other != null && cooldown == 0 && clock >= socialCooldown
+                && IsFree && other.IsFree && Rng.NextDouble() < SocialChance)
+            {
+                StartSocial(other);
+                return;
+            }
+
             // Otherwise, pot about.
             double roll = Rng.NextDouble();
             if (roll < 0.40) SetAction(Action.Idle);
@@ -679,6 +713,14 @@ namespace DesktopCat
 
         void React(Point point)
         {
+            // Cat attitude: most of the time a click is beneath its notice. It
+            // glances over and carries on with whatever it was doing.
+            if (Rng.NextDouble() >= AttentionChance)
+            {
+                facingLeft = point.X < x;
+                return;
+            }
+            EndSocial();                       // the user always comes first
             cooldown = 1.5;
             facingLeft = point.X < x;
             if (action == Action.Sleep)
@@ -694,6 +736,208 @@ namespace DesktopCat
             {
                 SetAction(Action.Play);
             }
+        }
+
+        // MARK cat-to-cat
+
+        /// True while this cat can be socialised with: on screen, awake, not
+        /// already busy with the other cat, and not mid one-shot animation.
+        public bool IsFree
+        {
+            get
+            {
+                return !IsAway && !pendingSleep && social == Social.None
+                    && action != Action.Sleep && action != Action.Chase
+                    && action != Action.Jump && action != Action.Stretch;
+            }
+        }
+
+        /// The other cat has started something: take part in it. The length is
+        /// given rather than an end time, so each cat's own clock decides when it
+        /// ends.
+        public void Join(Social kind, bool chaser, double duration)
+        {
+            if (IsAway) return;
+            social = kind;
+            socialUntil = clock + duration;
+            isChaser = chaser;
+            pendingSleep = false;
+            if (kind == Social.Greet)
+            {
+                SetAction(Action.Walk);
+            }
+            else if (kind == Social.Play)
+            {
+                direction = Rng.Next(2) == 0 ? 1 : -1;
+                SetAction(Action.Run);
+            }
+        }
+
+        void StartSocial(CatPet other)
+        {
+            Social kind = Social.Follow;       // too far apart to say hello: catch up first
+            if (Math.Abs(WrappedDx(other.x)) < GreetRange)
+            {
+                double roll = Rng.NextDouble();
+                kind = roll < 0.45 ? Social.Greet : roll < 0.80 ? Social.Play : Social.Follow;
+            }
+            double duration = 7 + Rng.NextDouble() * 5;
+            Join(kind, true, duration);
+            // Greeting and chase take two cats; following does not.
+            if (kind != Social.Follow) other.Join(kind, false, duration);
+        }
+
+        void EndSocial()
+        {
+            if (social == Social.None) return;
+            social = Social.None;
+            socialCooldown = clock + 10 + Rng.NextDouble() * 15;
+            if (action == Action.Sit || action == Action.Play
+                || action == Action.Walk || action == Action.Run)
+            {
+                SetAction(Action.Idle);
+            }
+            decisionIn = 1;
+        }
+
+        /// Runs every frame while the cat is doing something with the other cat.
+        void SocialStep(double dt)
+        {
+            if (social == Social.None) return;
+            CatPet other = Partner;
+            if (other == null || other.IsAway || other.action == Action.Sleep
+                || action == Action.Chase
+                || (social != Social.Follow && other.social != social))
+            {
+                EndSocial();                   // the other cat left, or the cursor took over
+                return;
+            }
+            if (action == Action.Jump) return; // mid-pounce: finish the leap first
+
+            double dx = WrappedDx(other.x);    // > 0 when the other cat is to the right
+            double near = Math.Abs(dx);
+
+            switch (social)
+            {
+                case Social.Greet:
+                    if (action == Action.Sit)
+                    {
+                        Face(dx);
+                        if (clock >= socialUntil) { SetAction(Action.Play); socialUntil = clock + 2.4; }
+                    }
+                    else if (action == Action.Play)
+                    {
+                        Face(dx);
+                        if (clock >= socialUntil) EndSocial();
+                    }
+                    else if (near > w * 0.9)
+                    {
+                        Approach(dx, near, dt, 0);
+                    }
+                    else if (near < w * 0.6)
+                    {
+                        BackOff(dx, dt);      // on top of each other: take a step back first
+                    }
+                    else
+                    {
+                        SetAction(Action.Sit); // nose to nose
+                        socialUntil = clock + 1.6;
+                    }
+                    break;
+
+                case Social.Follow:
+                    // Two thresholds (stop at 1.2 widths, set off again at 2), or the
+                    // follower flips between walking and idling every frame.
+                    bool moving = action == Action.Walk || action == Action.Run;
+                    if (near > w * (moving ? 1.2 : 2.0))
+                    {
+                        Approach(dx, near, dt, 0);
+                    }
+                    else
+                    {
+                        if (moving) SetAction(Action.Idle);
+                        Face(dx);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+
+                case Social.Play:
+                    if (isChaser)
+                    {
+                        if (clock < pounceReadyAt)
+                        {
+                            // One of them has just pounced: catch its breath and watch
+                            // the other cat run off.
+                            SetAction(Action.Idle);
+                            Face(dx);
+                        }
+                        else if (near <= w * 0.7)
+                        {
+                            // Caught it: pounce, and now the other cat does the
+                            // chasing. Neither pounces again for a moment, so the cat
+                            // that just pounced gets time to run off.
+                            SetAction(Action.Jump);
+                            jumpT = 0;
+                            isChaser = false;
+                            other.isChaser = true;
+                            // Each deadline is on its own cat's clock (see `Join`).
+                            pounceReadyAt = clock + 1.5;
+                            other.pounceReadyAt = other.clock + 1.5;
+                        }
+                        else
+                        {
+                            Approach(dx, near, dt, PounceSpeed);
+                        }
+                    }
+                    else
+                    {
+                        // Being chased: keep running, and never through the chaser.
+                        if ((dx < 0 && direction < 0) || (dx > 0 && direction > 0)) direction = -direction;
+                        facingLeft = direction < 0;
+                        SetAction(Action.Run);
+                        Step(direction * RunSpeed * dt);
+                    }
+                    if (clock >= socialUntil) EndSocial();
+                    break;
+            }
+        }
+
+        /// Trot (or run, if it is a long way off) towards the other cat.
+        void Approach(double dx, double distance, double dt, double speed)
+        {
+            direction = dx < 0 ? -1 : 1;
+            facingLeft = direction < 0;
+            bool fast = speed > 0 || distance > 320;
+            SetAction(fast ? Action.Run : Action.Walk);
+            Step(direction * (speed > 0 ? speed : fast ? RunSpeed : WalkSpeed) * dt);
+        }
+
+        /// Too close together: step back, still looking at the other cat.
+        void BackOff(double dx, double dt)
+        {
+            direction = dx < 0 ? 1 : -1;
+            facingLeft = dx < 0;
+            SetAction(Action.Walk);
+            Step(direction * WalkSpeed * dt);
+        }
+
+        void Face(double dx)
+        {
+            if (Math.Abs(dx) > 4) facingLeft = dx < 0;
+        }
+
+        /// Horizontal distance to the other cat measured the short way round the
+        /// wrap-around, so the cats take the nearest way to each other.
+        double WrappedDx(double otherX)
+        {
+            double span = hi - lo;
+            double dx = otherX - x;
+            if (span > 1)
+            {
+                if (dx > span / 2) dx -= span;
+                else if (dx < -span / 2) dx += span;
+            }
+            return dx;
         }
 
         // MARK transitions
@@ -934,6 +1178,13 @@ namespace DesktopCat
                 pet.OnAwayChange = RefreshMenu;
                 pets.Add(pet);
                 pet.Start();
+            }
+
+            // Two cats on screen: they know about each other.
+            if (pets.Count == 2)
+            {
+                pets[0].Partner = pets[1];
+                pets[1].Partner = pets[0];
             }
 
             Icon icon = pets.Count > 0 ? pets[0].TrayIcon : null;
