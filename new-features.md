@@ -1,0 +1,25 @@
+# New features
+
+Ideas raised in the group chat (2026-04-12). Names only — nothing here is built yet unless marked **done**.
+
+## Cat
+
+1. **Size options** — the cat is too big; it covers windows (WhatsApp). Make the size configurable. *Piter, Kevin, Dilan* — **done on macOS** (Size submenu: Small / Medium / Large); missing on Windows.
+2. **Richer animation** — "a la animación le falta un poco". More frames, smoother clips. *Kevin*
+3. **More cat colours** — beyond Cocoa and Mango. *Kevin*
+4. **Olaf** — Piter's orange-and-white cat, green eyes, pink nose. *Piter*
+5. **Black cat** — to keep Catarsis company. *Dilan*
+6. **Cat from photos** — turn reference photos of a real cat into a sprite sheet (Gemini prompt for an 8-animation sheet), then add it as a new cat. *David, Piter, Kevin*
+7. **Cats interact with each other** — when two cats are on screen, they play / greet / follow each other. *Kevin*
+8. **Never hide behind the menu bar** — the cat shows above the bar, then suddenly drops behind it. *Kevin*
+
+## Behaviour
+
+9. **A little AI** — just enough to make the cat more autonomous. *Piter*
+10. **Cat attitude** — ignore the user most of the time and pay attention only now and then, like a real cat. *Piter, Dilan*
+11. **Less chasing** — today it chases everything the cursor does; make it less intrusive. *Dilan*
+
+## Distribution
+
+12. **App Store release** — $1 per install, or free with a trial and $1 for extra customisation. *Piter, David, Dilan*
+13. **Open collaboration** — public repo with one branch per contributor. *Dilan, Piter* — **done** (github.com/dcequea97/WalkingCat)

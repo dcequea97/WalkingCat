@@ -9,7 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var callBackItem: NSMenuItem?
     private var choiceItems: [CatChoice: NSMenuItem] = [:]
     private var choice: CatChoice = .cocoa
-    private let sizes: [(title: String, scale: CGFloat)] = [("Small", 0.6), ("Medium", 1), ("Large", 1.5)]
+    // Large is the size the cats were drawn at; the others shrink from there.
+    private let sizes: [(title: String, scale: CGFloat)] = [("Small", 0.45), ("Medium", 0.7), ("Large", 1)]
     private var sizeItems: [NSMenuItem] = []
     private var scale: CGFloat = 1
 
@@ -64,7 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             choice = saved
         }
         let savedScale = CGFloat(UserDefaults.standard.double(forKey: "catScale"))
-        if sizes.contains(where: { $0.scale == savedScale }) { scale = savedScale }
+        // Tolerance: a scale saved as a float (e.g. `defaults write -float`) is not exactly 0.45.
+        if sizes.contains(where: { abs($0.scale - savedScale) < 0.001 }) { scale = savedScale }
         setCats(choice)
     }
 

@@ -201,7 +201,9 @@ namespace DesktopCat
         Graphics paint;
         byte[] pixels = new byte[0];
         Bitmap previous;        // the frame being cross-faded from
-        int w = 1, h = 1;
+        int w = 1, h = 1;       // the scaled size of the biggest frame
+        int baseW = 1, baseH = 1;   // its size as drawn on the sheet
+        double scale = 1;
 
         Action action = Action.Idle;
         Clip clip = Clips.For(Action.Idle);
@@ -270,17 +272,32 @@ namespace DesktopCat
             List<Bitmap> loaded = frames.Where(f => f != null).ToList();
             if (loaded.Count > 0)
             {
-                w = loaded.Max(f => f.Width);
-                h = loaded.Max(f => f.Height);
+                baseW = loaded.Max(f => f.Width);
+                baseH = loaded.Max(f => f.Height);
             }
             else
             {
                 Trace.WriteLine("CatPet: no frames found in " + dir + " for " + sheet);
             }
 
+            SetScale(scale);
+        }
+
+        /// Resize the cat (1 = as drawn on the sheet). The next tick repaints.
+        public void SetScale(double value)
+        {
+            scale = value;
+            w = Math.Max(1, (int)Math.Round(baseW * scale));
+            h = Math.Max(1, (int)Math.Round(baseH * scale));
+
+            if (paint != null) paint.Dispose();
+            if (surface != null) surface.Dispose();
             surface = new Bitmap(w, h, PixelFormat.Format32bppArgb);
             paint = Graphics.FromImage(surface);
-            paint.InterpolationMode = InterpolationMode.NearestNeighbor;
+            // Pixel art stays crisp at full size; shrinking it needs smoothing.
+            paint.InterpolationMode = scale < 1
+                ? InterpolationMode.HighQualityBicubic
+                : InterpolationMode.NearestNeighbor;
         }
 
         public Icon TrayIcon
@@ -712,9 +729,9 @@ namespace DesktopCat
             // Where the cat actually is, for click tests.
             if (current != null)
             {
-                CatRect = new Rectangle((int)(x - current.Width / 2.0),
-                    floor - 2 - (int)jumpOffset - current.Height,
-                    current.Width, current.Height);
+                int cw = Scaled(current.Width), ch = Scaled(current.Height);
+                CatRect = new Rectangle((int)(x - cw / 2.0),
+                    floor - 2 - (int)jumpOffset - ch, cw, ch);
             }
         }
 
@@ -735,11 +752,17 @@ namespace DesktopCat
                     paint.ScaleTransform(-1, 1);
                 }
                 // feet stay on the floor line; body centred horizontally
+                int iw = Scaled(image.Width), ih = Scaled(image.Height);
                 paint.DrawImage(image,
-                    new Rectangle((w - image.Width) / 2, h - image.Height, image.Width, image.Height),
+                    new Rectangle((w - iw) / 2, h - ih, iw, ih),
                     0, 0, image.Width, image.Height, GraphicsUnit.Pixel, attributes);
                 paint.ResetTransform();
             }
+        }
+
+        int Scaled(int pixels)
+        {
+            return Math.Max(1, (int)Math.Round(pixels * scale));
         }
 
         /// GDI+ hands back straight (non-premultiplied) alpha; UpdateLayeredWindow
@@ -800,8 +823,13 @@ namespace DesktopCat
         readonly NotifyIcon tray;
         readonly ToolStripMenuItem callBack;
         readonly ToolStripMenuItem[] choiceItems = new ToolStripMenuItem[3];
+        readonly ToolStripMenuItem[] sizeItems = new ToolStripMenuItem[3];
+        /// Large is the size the cats were drawn at; the others shrink from there.
+        static readonly string[] SizeNames = { "Small", "Medium", "Large" };
+        static readonly double[] SizeScales = { 0.45, 0.7, 1.0 };
         List<CatPet> pets = new List<CatPet>();
         CatChoice choice = CatChoice.Cocoa;
+        double scale = 1;
 
         public Tray()
         {
@@ -813,6 +841,14 @@ namespace DesktopCat
                 cats.DropDownItems.Add(item);
             }
 
+            var size = new ToolStripMenuItem("Size");
+            foreach (int i in new[] { 0, 1, 2 })
+            {
+                var item = new ToolStripMenuItem(SizeNames[i], null, (s, e) => SelectSize(i));
+                sizeItems[i] = item;
+                size.DropDownItems.Add(item);
+            }
+
             callBack = new ToolStripMenuItem("Call the cat back", null, (s, e) => CallBack());
             callBack.Enabled = false;
 
@@ -820,6 +856,7 @@ namespace DesktopCat
             menu.Items.AddRange(new ToolStripItem[]
             {
                 cats,
+                size,
                 callBack,
                 new ToolStripSeparator(),
                 new ToolStripMenuItem("Quit", null, (s, e) => ExitThread())
@@ -830,40 +867,53 @@ namespace DesktopCat
 
             // Remember the last choice.
             int saved;
-            if (int.TryParse(ReadChoice(), out saved) && saved >= 0 && saved <= 2) choice = (CatChoice)saved;
+            if (int.TryParse(ReadValue("cats.txt"), out saved) && saved >= 0 && saved <= 2) choice = (CatChoice)saved;
+            double savedScale;
+            if (double.TryParse(ReadValue("size.txt"), NumberStyles.Float, CultureInfo.InvariantCulture, out savedScale)
+                && SizeScales.Any(v => Math.Abs(v - savedScale) < 0.001)) scale = savedScale;
             SetCats(choice);
         }
 
-        static string ChoiceFile
+        static string ValueFile(string name)
         {
-            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cats.txt"); }
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name);
         }
 
-        static string ReadChoice()
+        static string ReadValue(string name)
         {
             try
             {
-                return File.Exists(ChoiceFile) ? File.ReadAllText(ChoiceFile) : null;
+                return File.Exists(ValueFile(name)) ? File.ReadAllText(ValueFile(name)) : null;
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
         }
 
-        static void WriteChoice(int value)
+        static void WriteValue(string name, string value)
         {
             try
             {
-                File.WriteAllText(ChoiceFile, value.ToString(CultureInfo.InvariantCulture));
+                File.WriteAllText(ValueFile(name), value);
             }
             catch (IOException) { }                    // read-only folder: the choice just won't persist
             catch (UnauthorizedAccessException) { }
+        }
+
+        // MARK size
+
+        void SelectSize(int index)
+        {
+            scale = SizeScales[index];
+            WriteValue("size.txt", scale.ToString(CultureInfo.InvariantCulture));
+            foreach (CatPet p in pets) p.SetScale(scale);
+            RefreshMenu();
         }
 
         // MARK cats
 
         void SelectCats(CatChoice c)
         {
-            WriteChoice((int)c);
+            WriteValue("cats.txt", ((int)c).ToString(CultureInfo.InvariantCulture));
             SetCats(c);
         }
 
@@ -879,7 +929,8 @@ namespace DesktopCat
             for (int i = 0; i < sheets.Length; i++)
             {
                 // The second cat aims a little to the side, so they don't stack.
-                var pet = new CatPet(sheets[i], i == 0 ? 0 : 130);
+                var pet = new CatPet(sheets[i], i == 0 ? 0 : 130 * scale);
+                pet.SetScale(scale);
                 pet.OnAwayChange = RefreshMenu;
                 pets.Add(pet);
                 pet.Start();
@@ -911,6 +962,10 @@ namespace DesktopCat
             for (int i = 0; i < choiceItems.Length; i++)
             {
                 choiceItems[i].Checked = i == (int)choice;
+            }
+            for (int i = 0; i < sizeItems.Length; i++)
+            {
+                sizeItems[i].Checked = Math.Abs(SizeScales[i] - scale) < 0.001;
             }
         }
 

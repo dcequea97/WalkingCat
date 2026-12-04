@@ -32,7 +32,7 @@ There are no tests and no linter. Behaviour is checked by hand with the drivers 
 
 ## Architecture
 
-**Two hand-kept-in-sync implementations, no shared code.** `Walking Cat/` is the macOS app (AppKit, Swift); `Windows/DesktopCat.cs` is the Windows port (WinForms, C#). Anything behavioural — the `Action` enum, the clip table, the tuning constants, the decision probabilities, the edge-wrap and floor logic, the menu — exists twice and must be edited twice. They have already drifted: the Size submenu and its `catScale` UserDefault are macOS-only.
+**Two hand-kept-in-sync implementations, no shared code.** `Walking Cat/` is the macOS app (AppKit, Swift); `Windows/DesktopCat.cs` is the Windows port (WinForms, C#). Anything behavioural — the `Action` enum, the clip table, the tuning constants, the decision probabilities, the edge-wrap and floor logic, the menu — exists twice and must be edited twice. They have already drifted: the Windows port persists its settings in plain text files next to the exe (`cats.txt`, `size.txt`) where macOS uses `UserDefaults` (`catChoice`, `catScale`). The Size submenu (Small 0.45 / Medium 0.7 / Large 1.0, Large = as drawn on the sheet) exists on both.
 
 **Frames are the shared contract.** `Sheets/*.jpg` → `Tools/extract_frames.swift` → `Walking Cat/Resources/Frames/{a_,b_}r<row>c<col>.png`, 8 rows × 6 columns per cat, index = `row * 6 + col`. Row meaning: 0 idle, 1 walk, 2 run, 3 sit, 4 sleep, 5 leap, 6 paw, 7 stretch. Both platforms read the same PNGs (Windows gets a copy next to the exe). `Action.clip` hardcodes frame indices, so a re-cut sheet that reorders rows breaks both apps in the same way.
 
