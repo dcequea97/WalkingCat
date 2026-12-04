@@ -131,6 +131,8 @@ final class CatPet: NSObject {
     private let chaseCooldown: TimeInterval = 5
     /// Cat attitude: how often a click actually gets a reaction.
     private let attentionChance: Double = 0.3
+    /// Less chasing: how often a darting cursor is worth the trouble at all.
+    private let chaseChance: Double = 0.35
     private let pounceSpeed: CGFloat = 300
     private let socialChance: Double = 0.6
     /// Further apart than this the cats can't see each other, so they only follow.
@@ -403,10 +405,14 @@ final class CatPet: NSObject {
         if cooldown == 0, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
             switch action {
             case .idle, .walk, .sit, .play:
-                setAction(.chase)
+                // Less chasing: most of the time the cursor isn't worth it.
+                // The cooldown is spent either way, or this rolls every frame.
                 cooldown = chaseCooldown
+                if Double.random(in: 0...1) < chaseChance { setAction(.chase) }
             case .sleep:
-                setAction(.stretch)      // wake up and look
+                // A napping cat mostly sleeps through it too.
+                cooldown = chaseCooldown
+                if Double.random(in: 0...1) < chaseChance { setAction(.stretch) }
             default:
                 break
             }
@@ -776,6 +782,10 @@ final class CatPet: NSObject {
 
     private func setAction(_ next: Action) {
         guard next != action else { return }
+        // "Trotting off to bed" only means anything while trotting. Anything
+        // else (a chase, a click, the other cat) cancels the trip, or the flag
+        // would keep the cat from wrapping round the edge and from socialising.
+        if next != .walk && next != .run { pendingSleep = false }
         view.previous = currentImage
         action = next
         clip = next.clip

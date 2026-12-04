@@ -4,7 +4,7 @@ Ideas raised in the group chat (2026-04-12). Names only — nothing here is buil
 
 ## Cat
 
-1. **Size options** — the cat is too big; it covers windows (WhatsApp). Make the size configurable. *Piter, Kevin, Dilan* — **done on macOS** (Size submenu: Small / Medium / Large); missing on Windows.
+1. **Size options** — the cat is too big; it covers windows (WhatsApp). Make the size configurable. *Piter, Kevin, Dilan* — **done on macOS and Windows** (Size submenu: Small / Medium / Large).
 2. **Richer animation** — "a la animación le falta un poco". More frames, smoother clips. *Kevin*
 3. **More cat colours** — beyond Cocoa and Mango. *Kevin*
 4. **Olaf** — Piter's orange-and-white cat, green eyes, pink nose. *Piter*
@@ -16,8 +16,8 @@ Ideas raised in the group chat (2026-04-12). Names only — nothing here is buil
 ## Behaviour
 
 9. **A little AI** — just enough to make the cat more autonomous. *Piter*
-10. **Cat attitude** — ignore the user most of the time and pay attention only now and then, like a real cat. *Piter, Dilan*
-11. **Less chasing** — today it chases everything the cursor does; make it less intrusive. *Dilan*
+10. **Cat attitude** — ignore the user most of the time and pay attention only now and then, like a real cat. *Piter, Dilan* — **done on macOS and Windows** (a click gets a reaction 30% of the time; otherwise the cat glances over and carries on. Double click still always sends it away.)
+11. **Less chasing** — today it chases everything the cursor does; make it less intrusive. *Dilan* — **done on macOS and Windows** (a darting cursor starts a chase 35% of the time, and wakes a napping cat 35% of the time; the 5 s cooldown is spent either way).
 
 ## Distribution
 

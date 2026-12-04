@@ -6,6 +6,9 @@
     <LangVersion>5</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>none</DebugType>
+    <!-- dist.sh redirects BaseIntermediateOutputPath out of the tree, which drops the
+         SDK's default obj/ exclusion: without this a stray Windows/obj breaks the build -->
+    <DefaultItemExcludes>$(MSBuildProjectDirectory)/obj/**;$(MSBuildProjectDirectory)/bin/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <!-- lets macOS/Linux cross-compile against the .NET Framework 4.8 that ships with Windows -->

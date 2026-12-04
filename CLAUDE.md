@@ -40,7 +40,8 @@ There are no tests and no linter. Behaviour is checked by hand with the drivers 
 
 - A 60 Hz `Timer` on the run loop (`tick`) advances the clip, moves, decides, and repositions the window. There is no display link and no idle path.
 - Clicks never reach the window (`ignoresMouseEvents`); a global `NSEvent` monitor hit-tests `catRect` instead. Single click is deferred 0.3 s so the second click of a double click can cancel it and send the cat away instead.
-- `decide` runs every 2.5–6.5 s and picks idle/walk/sit/play/stretch; a still mouse for 16 s makes it trot to a screen edge and sleep; a cursor moving faster than 450 pt/s triggers a chase.
+- `decide` runs every 2.5–6.5 s and picks idle/walk/sit/play/stretch; a still mouse for 16 s makes it trot to a screen edge and sleep; a cursor moving faster than 450 pt/s triggers a chase 35% of the time (`chaseChance`).
+- Cat attitude: a click gets a reaction 30% of the time (`attentionChance`); otherwise the cat glances over and carries on, and a social session is not interrupted. Double click (send away) always works.
 - `step` wraps the cat from one screen edge to the other (endless runner) *except* while `pendingSleep`, when it stops at the edge. `floor(at:)` looks up the bottom of the display under the cat's x, so multi-display setups with different heights work.
 - Away state (15–45 min) invalidates every timer, so the app does no work at all until the single wake timer fires or "Call the cat back".
 - Cat-to-cat (`Social`): with two cats on screen, a decision can start greet / follow / play. Greet and play need both, so the starter calls `join` on the other; follow only changes the follower. `socialStep` runs after `decide` every frame and drives it; the session ends on its timer, or as soon as either cat is clicked, sent away, asleep, or chasing the cursor. Distances go through `wrappedDx`, the short way round the edge-wrap.

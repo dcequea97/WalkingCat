@@ -189,6 +189,8 @@ namespace DesktopCat
         const double ChaseCooldown = 5;
         /// Cat attitude: how often a click actually gets a reaction.
         const double AttentionChance = 0.3;
+        /// Less chasing: how often a darting cursor is worth the trouble at all.
+        const double ChaseChance = 0.35;
         const double PounceSpeed = 300;
         const double SocialChance = 0.6;
         /// Further apart than this the cats can't see each other, so they only follow.
@@ -463,11 +465,16 @@ namespace DesktopCat
                     case Action.Walk:
                     case Action.Sit:
                     case Action.Play:
-                        SetAction(Action.Chase);
+                        // Less chasing: most of the time the cursor isn't worth
+                        // it. The cooldown is spent either way, or this rolls
+                        // every frame.
                         cooldown = ChaseCooldown;
+                        if (Rng.NextDouble() < ChaseChance) SetAction(Action.Chase);
                         break;
                     case Action.Sleep:
-                        SetAction(Action.Stretch);      // wake up and look
+                        // A napping cat mostly sleeps through it too.
+                        cooldown = ChaseCooldown;
+                        if (Rng.NextDouble() < ChaseChance) SetAction(Action.Stretch);
                         break;
                 }
             }
@@ -945,6 +952,11 @@ namespace DesktopCat
         void SetAction(Action next)
         {
             if (next == action) return;
+            // "Trotting off to bed" only means anything while trotting. Anything
+            // else (a chase, a click, the other cat) cancels the trip, or the
+            // flag would keep the cat from wrapping round the edge and from
+            // socialising.
+            if (next != Action.Walk && next != Action.Run) pendingSleep = false;
             previous = CurrentImage;
             action = next;
             clip = Clips.For(next);
