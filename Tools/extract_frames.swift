@@ -1,11 +1,12 @@
-// Extracts animation frames from the cat sprite sheet:
+// Extracts animation frames from a cat sprite sheet:
 //   - detects the 8x6 grid from the artwork itself (the sheet's rows/columns are
 //     not a uniform grid, so cell bounds are found from the content bands)
 //   - knocks out the gray backdrop and its soft drop shadow, keeping the cat's
 //     near-black outline, warm fur, pink ears and blue eyes
-//   - trims each frame to its opaque bounds and writes <outdir>/r<row>c<col>.png
+//   - trims each frame to its opaque bounds and writes
+//     <outdir>/<prefix>r<row>c<col>.png
 //
-// Usage: swift Tools/extract_frames.swift <sheet.jpg> <out-dir> [scale]
+// Usage: swift Tools/extract_frames.swift <sheet> <out-dir> [scale] [prefix]
 
 import Foundation
 import CoreGraphics
@@ -99,9 +100,10 @@ func clearBackdrop(_ cell: inout [UInt8], cw: Int, ch: Int) {
 // MARK: - main
 
 let args = CommandLine.arguments
-guard args.count >= 3 else { print("usage: extract_frames <sheet> <outdir> [scale]"); exit(1) }
+guard args.count >= 3 else { print("usage: extract_frames <sheet> <outdir> [scale] [prefix]"); exit(1) }
 let sheetPath = args[1], outDir = args[2]
 let scale = args.count > 3 ? (Double(args[3]) ?? 1.0) : 1.0
+let prefix = args.count > 4 ? args[4] : ""
 
 guard let sheet = load(sheetPath) else { print("cannot load \(sheetPath)"); exit(1) }
 let (W, H) = (sheet.w, sheet.h)
@@ -167,7 +169,7 @@ for (row, ry) in rowBands.enumerated() {
             final = scaled
         }
 
-        let outURL = URL(fileURLWithPath: outDir).appendingPathComponent(String(format: "r%dc%d.png", row, col))
+        let outURL = URL(fileURLWithPath: outDir).appendingPathComponent(String(format: "%@r%dc%d.png", prefix, row, col))
         guard let dest = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.png.identifier as CFString, 1, nil) else { exit(1) }
         CGImageDestinationAddImage(dest, final, nil)
         guard CGImageDestinationFinalize(dest) else { exit(1) }

@@ -38,6 +38,8 @@ final class PetView: NSView {
     var previous: CGImage?
     var fade: CGFloat = 1
     var facingLeft = false
+    /// Size multiplier chosen from the menu.
+    var scale: CGFloat = 1
 
     override var isOpaque: Bool { false }
 
@@ -51,13 +53,58 @@ final class PetView: NSView {
                 ctx.translateBy(x: bounds.width, y: 0)
                 ctx.scaleBy(x: -1, y: 1)
             }
-            let w = CGFloat(image.width), h = CGFloat(image.height)
+            let w = CGFloat(image.width) * scale, h = CGFloat(image.height) * scale
             // feet stay on the floor line; body centred horizontally
+            ctx.interpolationQuality = .high
             ctx.draw(image, in: CGRect(x: (bounds.width - w) / 2, y: 0, width: w, height: h))
             ctx.restoreGState()
         }
         if fade < 1 { paint(previous, 1 - fade) }
         paint(current, fade)
+    }
+}
+
+// MARK: - Which cat
+
+/// The two cats, each with its own sheet of 48 frames.
+enum CatSheet: String, CaseIterable {
+    case cocoa = "a"      // brown and white coat, blue eyes
+    case mango = "b"      // cream coat with orange markings, green eyes
+
+    var title: String { self == .cocoa ? "Cocoa" : "Mango" }
+    /// Frame file names are prefixed so both sets can share one folder.
+    var prefix: String { rawValue + "_" }
+}
+
+/// How many cats live on the screen.
+enum CatChoice: Int, CaseIterable {
+    case cocoa = 0
+    case mango = 1
+    case both = 2
+
+    var title: String {
+        switch self {
+        case .cocoa: return CatSheet.cocoa.title
+        case .mango: return CatSheet.mango.title
+        case .both: return "Both cats"
+        }
+    }
+
+    /// What to call them in the menu bar tooltip.
+    var displayName: String {
+        switch self {
+        case .cocoa: return "Cocoa"
+        case .mango: return "Mango"
+        case .both: return "Cocoa & Mango"
+        }
+    }
+
+    var sheets: [CatSheet] {
+        switch self {
+        case .cocoa: return [.cocoa]
+        case .mango: return [.mango]
+        case .both: return [.cocoa, .mango]
+        }
     }
 }
 
@@ -74,8 +121,13 @@ final class CatPet: NSObject {
     private let chaseCooldown: TimeInterval = 5
 
     // MARK: state
+    private let sheet: CatSheet
+    /// Where this cat aims relative to the cursor, so two cats don't stack.
+    private let targetOffset: CGFloat
     private let window: NSWindow
     private let view = PetView()
+    /// The unscaled size of the biggest frame.
+    private var baseSize = CGSize(width: 10, height: 10)
     private var frames = [CGImage?](repeating: nil, count: 48)
     private var action: Action = .idle
     private var clip = Action.idle.clip
@@ -83,6 +135,8 @@ final class CatPet: NSObject {
     private var framePos = 0
     private var fade: CGFloat = 1
     private var facingLeft = false
+    /// Which way the cat is travelling: 1 to the right, -1 to the left.
+    private var direction: CGFloat = 1
 
     private var x: CGFloat = 0            // world x of the cat's feet
     private var jumpOffset: CGFloat = 0
@@ -95,10 +149,28 @@ final class CatPet: NSObject {
     private var clock: TimeInterval = 0
     private var lastMouse = NSEvent.mouseLocation
 
+    /// Timers: the animation loop, the pending single-click reaction, and the
+    /// wake-up after the cat has been sent away.
+    private var tickTimer: Timer?
+    private var reactTimer: Timer?
+    private var wakeTimer: Timer?
+    private var monitor: Any?
+    private var lastClickAt: TimeInterval = 0
+    private var lastClickPoint = CGPoint.zero
+
+    /// True while the cat is off doing its own thing.
+    private(set) var isAway = false
+    private(set) var awayUntil: Date?
+
+    /// Called when the cat goes away or comes back, so the menu can reflect it.
+    var onAwayChange: (() -> Void)?
+
     /// The cat's painted rectangle in screen coordinates (for click tests).
     private(set) var catRect = CGRect.zero
 
-    override init() {
+    init(sheet: CatSheet, targetOffset: CGFloat = 0) {
+        self.sheet = sheet
+        self.targetOffset = targetOffset
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
                           styleMask: [.borderless, .nonactivatingPanel],
                           backing: .buffered, defer: false)
@@ -133,17 +205,25 @@ final class CatPet: NSObject {
         // Sheet order: row * 6 + column.
         for row in 0..<8 {
             for col in 0..<6 {
-                if let img = images["r\(row)c\(col).png"] { frames[row * 6 + col] = img }
+                if let img = images["\(sheet.prefix)r\(row)c\(col).png"] { frames[row * 6 + col] = img }
             }
         }
         let loaded = frames.compactMap { $0 }
         guard !loaded.isEmpty else {
-            NSLog("CatPet: no frames found in the bundle")
+            NSLog("CatPet: no frames found in the bundle for \(sheet)")
             return
         }
         let w = CGFloat(loaded.map(\.width).max() ?? 1)
         let h = CGFloat(loaded.map(\.height).max() ?? 1)
-        window.setContentSize(NSSize(width: w, height: h))
+        baseSize = CGSize(width: w, height: h)
+        setScale(view.scale)
+    }
+
+    /// Resize the cat (1 = as drawn on the sheet).
+    func setScale(_ scale: CGFloat) {
+        view.scale = scale
+        window.setContentSize(NSSize(width: baseSize.width * scale, height: baseSize.height * scale))
+        placeWindow()
     }
 
     var statusImage: NSImage? {
@@ -155,25 +235,110 @@ final class CatPet: NSObject {
         // Start on the screen the cursor is on.
         let mouse = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
-            x = screen.frame.midX
+            x = screen.frame.midX + targetOffset * 2
         } else {
-            x = Self.world.midX
+            x = Self.world.midX + targetOffset * 2
         }
         lastMouse = mouse
         placeWindow()
         window.orderFrontRegardless()
 
         // The window ignores mouse events, so clicks are picked up globally.
-        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return }
             let p = NSEvent.mouseLocation
-            if self.catRect.insetBy(dx: -12, dy: -12).contains(p) {
+            guard self.catRect.insetBy(dx: -12, dy: -12).contains(p) else { return }
+
+            if event.type == .rightMouseDown {
                 self.react(to: p)
+                return
+            }
+            // A single click gets the cat's attention; a double click sends it
+            // away for a while.
+            let now = event.timestamp
+            let isDouble = event.clickCount >= 2
+                || (now - self.lastClickAt < 0.45
+                    && hypot(p.x - self.lastClickPoint.x, p.y - self.lastClickPoint.y) < 14)
+            self.lastClickAt = now
+            self.lastClickPoint = p
+            if isDouble {
+                self.reactTimer?.invalidate()
+                self.reactTimer = nil
+                self.vanish()
+            } else {
+                // Wait a moment: the second click of a double click cancels this.
+                self.reactTimer?.invalidate()
+                let t = Timer(timeInterval: 0.3, repeats: false) { [weak self] _ in
+                    self?.reactTimer = nil
+                    self?.react(to: p)
+                }
+                RunLoop.main.add(t, forMode: .common)
+                self.reactTimer = t
             }
         }
 
+        startTicking()
+    }
+
+    private func startTicking() {
+        guard tickTimer == nil else { return }
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
+        tickTimer = t
+    }
+
+    private func stopTicking() {
+        tickTimer?.invalidate()
+        tickTimer = nil
+    }
+
+    /// Take the cat off the screen for good (used when switching cats).
+    func dismiss() {
+        stopTicking()
+        reactTimer?.invalidate()
+        reactTimer = nil
+        wakeTimer?.invalidate()
+        wakeTimer = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        window.orderOut(nil)
+    }
+
+    // MARK: going away
+
+    /// Double click: the cat slips off for 15 to 45 minutes.
+    func vanish() {
+        guard !isAway else { return }
+        isAway = true
+        let away = TimeInterval.random(in: 15 * 60 ... 45 * 60)
+        awayUntil = Date().addingTimeInterval(away)
+        reactTimer?.invalidate()
+        reactTimer = nil
+        stopTicking()
+        window.orderOut(nil)
+        onAwayChange?()
+
+        let t = Timer(timeInterval: away, repeats: false) { [weak self] _ in self?.comeBack() }
+        RunLoop.main.add(t, forMode: .common)
+        wakeTimer = t
+    }
+
+    /// Bring the cat back early.
+    func callBack() {
+        guard isAway else { return }
+        wakeTimer?.invalidate()
+        wakeTimer = nil
+        comeBack()
+    }
+
+    private func comeBack() {
+        guard isAway else { return }
+        isAway = false
+        awayUntil = nil
+        window.orderFrontRegardless()
+        startTicking()
+        setAction(.stretch)
+        onAwayChange?()
     }
 
     /// Union of all screens, in global coordinates.
@@ -208,13 +373,25 @@ final class CatPet: NSObject {
 
         advanceClip(dt)
         move(dt, mouse: mouse)
-        if cooldown == 0, clock < dartUntil, abs(mouse.x - x) > 130,
-           action == .idle || action == .walk || action == .sit {
-            setAction(.chase)
-            cooldown = chaseCooldown
+        if cooldown == 0, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
+            switch action {
+            case .idle, .walk, .sit, .play:
+                setAction(.chase)
+                cooldown = chaseCooldown
+            case .sleep:
+                setAction(.stretch)      // wake up and look
+            default:
+                break
+            }
         }
         decide(dt, mouse: mouse)
         placeWindow()
+    }
+
+    /// Where this cat wants to be: the cursor, nudged so two cats don't pile up
+    /// on the same spot.
+    private func aim(at mouse: CGPoint) -> CGPoint {
+        CGPoint(x: mouse.x + targetOffset, y: mouse.y)
     }
 
     private func advanceClip(_ dt: TimeInterval) {
@@ -257,15 +434,22 @@ final class CatPet: NSObject {
     private func move(_ dt: TimeInterval, mouse: CGPoint) {
         switch action {
         case .walk:
-            step(walkSpeed * CGFloat(dt))
+            facingLeft = direction < 0
+            step(direction * walkSpeed * CGFloat(dt))
         case .run:
-            step(runSpeed * CGFloat(dt))
+            facingLeft = direction < 0
+            step(direction * runSpeed * CGFloat(dt))
         case .chase:
-            let dx = mouse.x - x
+            let target = aim(at: mouse)
+            // The cursor can sit past the end of the cat's stretch of screen:
+            // chase the closest point on it, so the cat never runs in circles.
+            let b = bounds
+            let dx = min(max(target.x, b.lo), b.hi) - x
             if abs(dx) > 26 {
-                facingLeft = dx < 0
-                step((dx < 0 ? -1 : 1) * runSpeed * CGFloat(dt))
-            } else if mouse.y > Self.floor(at: x) + 70 {
+                direction = dx < 0 ? -1 : 1
+                facingLeft = direction < 0
+                step(direction * runSpeed * CGFloat(dt))
+            } else if target.y > Self.floor(at: x) + 70 {
                 // The cursor is up in the air: pounce at it.
                 setAction(.jump)
                 jumpT = 0
@@ -292,20 +476,39 @@ final class CatPet: NSObject {
     }
 
     private func step(_ delta: CGFloat) {
+        let b = bounds
+        let span = b.hi - b.lo
+        guard span > 1 else { return }
+        x += delta
+
+        if pendingSleep {
+            // Trotting off to bed: stop at the edge instead of wrapping round.
+            if x < b.lo {
+                x = b.lo
+                startSleeping()
+            } else if x > b.hi {
+                x = b.hi
+                startSleeping()
+            }
+            return
+        }
+
+        // Run off one edge and come back in on the other, like an endless
+        // runner: 49, 50, -50, -49...
+        if x > b.hi {
+            x -= span
+        } else if x < b.lo {
+            x += span
+        }
+    }
+
+    /// The stretch of screen the cat can walk on: the whole desktop, minus
+    /// half a cat at each end so it never hangs off the edge.
+    private var bounds: (lo: CGFloat, hi: CGFloat) {
         let world = Self.world
         let half = window.frame.width / 2
-        x += delta
-        let lo = min(world.minX + half, world.maxX - half)
-        let hi = max(world.minX + half, world.maxX - half)
-        if x < lo {
-            x = lo
-            if action == .walk || action == .run { facingLeft = true }
-            if pendingSleep { startSleeping() }
-        } else if x > hi {
-            x = hi
-            if action == .walk || action == .run { facingLeft = false }
-            if pendingSleep { startSleeping() }
-        }
+        return (min(world.minX + half, world.maxX - half),
+                max(world.minX + half, world.maxX - half))
     }
 
     // MARK: decisions
@@ -328,7 +531,7 @@ final class CatPet: NSObject {
         // Drowsy: trot off to the edge and curl up on the taskbar.
         if mouseStillFor > 16, Double.random(in: 0...1) < 0.5 {
             pendingSleep = true
-            facingLeft = false
+            direction = 1                    // trot off towards the right edge
             let far = Self.world.maxX - x > 300
             setAction(far ? .run : .walk)
             return
@@ -337,7 +540,7 @@ final class CatPet: NSObject {
         // Otherwise, pot about.
         switch Double.random(in: 0...1) {
         case ..<0.40: setAction(.idle)
-        case ..<0.70: setAction(.walk); facingLeft = Bool.random()
+        case ..<0.70: setAction(.walk); direction = Bool.random() ? 1 : -1
         case ..<0.82: setAction(.sit)
         case ..<0.94: setAction(.play)
         default:     setAction(.stretch)
@@ -389,7 +592,7 @@ final class CatPet: NSObject {
 
         // Where the cat actually is, for click tests.
         if let image = currentImage {
-            let w = CGFloat(image.width), h = CGFloat(image.height)
+            let w = CGFloat(image.width) * view.scale, h = CGFloat(image.height) * view.scale
             catRect = CGRect(x: window.frame.origin.x + (size.width - w) / 2,
                              y: window.frame.origin.y,
                              width: w, height: h)

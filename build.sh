@@ -1,21 +1,24 @@
 #!/bin/bash
-# Builds DesktopCat.app from MyApp/ and copies the sprite frames in.
+# Builds DesktopCat.app from "Walking Cat/" and copies the sprite frames in.
 #   ./build.sh          build
 #   ./build.sh run      build and launch
 set -euo pipefail
 cd "$(dirname "$0")"
 
+SRC="Walking Cat"
 APP="build/DesktopCat.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Frames"
 
 swiftc -O -whole-module-optimization \
     -target arm64-apple-macosx13.0 \
-    MyApp/main.swift MyApp/CatPet.swift \
+    "$SRC/main.swift" "$SRC/CatPet.swift" \
     -o "$APP/Contents/MacOS/DesktopCat" \
     -framework AppKit
 
 cp Info.plist "$APP/Contents/Info.plist"
-cp MyApp/Resources/Frames/*.png "$APP/Contents/Resources/Frames/"
+rm -f "$APP/Contents/Resources/Frames/"*.png
+cp "$SRC"/Resources/Frames/*.png "$APP/Contents/Resources/Frames/"
+cp "$SRC/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "built $APP"

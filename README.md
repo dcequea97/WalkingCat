@@ -2,11 +2,14 @@
 
 A cat that lives on your desktop. It walks around the bottom of the screen,
 runs after your cursor, jumps, stretches, plays, and curls up on the taskbar to
-sleep. Click it and it reacts.
+sleep. Click it and it reacts. Double click it and it goes off to do its own
+thing for a while.
 
-Everything is drawn from the sprite sheet in
-`Gemini_Generated_Image_41s1jo41s1jo41s1.jpg` (8 rows × 6 columns, 48 frames),
-cut into individual transparent PNGs at build time.
+There are two cats — **Cocoa**, a brown-and-white one with blue eyes, and **Mango**,
+a cream-and-orange one with green eyes. Pick either one, or let them both live on your screen.
+
+Everything is drawn from two sprite sheets (8 rows × 6 columns, 48 frames
+each), cut into individual transparent PNGs at build time.
 
 ## Run it
 
@@ -15,11 +18,40 @@ cut into individual transparent PNGs at build time.
 ./build.sh              # build only
 ```
 
-Or open `Untitled Project.xcodeproj` in Xcode and press Run.
+Or open `Walking Cat.xcodeproj` in Xcode and press Run.
 
 The cat has no window of its own: it is a background (menu bar) app, so it
 never appears in the Dock and never takes focus. Quit it from the cat icon in
 the menu bar.
+
+## Run it on Windows
+
+The Windows port lives in `Windows/` and uses the same sprite frames:
+
+```
+Windows\build.bat        # builds Windows\DesktopCat.exe and copies the frames in
+Windows\DesktopCat.exe   # run it
+```
+
+It compiles with the C# compiler that ships with Windows
+(`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`), so there is
+nothing to install — but it does need the repo's `Walking Cat\Resources\Frames`
+next to `Windows\`. The cat lives in the notification area (the tray); quit it
+from the cat icon there. The exe is unsigned, so SmartScreen may ask you to
+choose "More info → Run anyway".
+
+The frames are drawn 1:1 in pixels (no DPI scaling), and the cat's choice of
+menu is remembered in `Windows\cats.txt`.
+
+## The menu bar item
+
+| Item | What it does |
+|---|---|
+| Cats → Cocoa / Mango / Both cats | switch which cats are on screen |
+| Call the cat back | bring back a cat that went away (shows the time it returns) |
+| Quit | quit |
+
+Your choice of cats is remembered between launches.
 
 ## How it behaves
 
@@ -30,30 +62,79 @@ the menu bar.
 | Jump | it clicks on the cat, or the cursor is up in the air |
 | Sit / play / stretch | idle behaviour, and after waking up |
 | Sleep | you leave the mouse alone for a while — it trots to the edge and curls up |
+| Disappears | **double click** the cat — it goes away for 15 to 45 minutes |
 
 Clicks pass straight through the cat to whatever is underneath, so it never
 interrupts what you are doing. It draws above every window and the Dock, and
-follows the cursor across displays.
+follows the cursor across displays. Two cats aim at slightly different spots
+so they don't pile up on each other.
+
+While a cat is away the app goes idle (no timers, no CPU). It comes back on
+its own and stretches, or you can bring it back early with **Call the cat
+back**.
+
+## Share it
+
+`./dist.sh` builds both zips into `dist/`:
+
+| File | Contents |
+|---|---|
+| `DesktopCat-macOS.zip` | `DesktopCat.app`, universal (Apple Silicon + Intel) |
+| `DesktopCat-Windows.zip` | `DesktopCat.exe` + `Frames/`, runs on any Windows 10/11 |
+
+Neither is signed with a paid certificate, so the first launch needs a
+confirmation: right-click → Open on macOS, "More info → Run anyway" on Windows.
 
 ## Layout
 
 ```
-MyApp/main.swift      app entry point, menu bar item
-MyApp/CatPet.swift    window, animation, and the behaviour state machine
-MyApp/Resources/Frames  48 sprite frames (r<row>c<col>.png)
-Tools/extract_frames.swift  cuts the sprite sheet into frames
+Walking Cat/main.swift      app entry point, menu bar item, cat switching
+Walking Cat/CatPet.swift    window, animation, and the behaviour state machine
+Walking Cat/Resources/Frames  96 sprite frames (a_r0c0.png, b_r0c0.png, …)
+Walking Cat/Resources/AppIcon.icns  the app icon — both cats on a squircle
+Sheets/cat-a.jpg            source sheet for Cocoa
+Sheets/cat-b.jpg            source sheet for Mango
+Sheets/app-icon.png         1024px master the app icon is drawn from
+Tools/extract_frames.swift  cuts a sprite sheet into frames
+Tools/make_icon.swift       draws the app icon from two sprite frames
+Tools/make_iconset.sh       turns that master into the .icns
+Tools/petclick.swift        clicks the pet where it is, for testing
+Windows/DesktopCat.cs       Windows port: same behaviour, WinForms + tray icon
+Windows/build.bat           builds it with the built-in C# compiler
+Windows/app.manifest        marks the app DPI-aware so the cat isn't stretched
 ```
 
 ### Re-extracting the frames
 
-The sheet is not on a regular grid, so the tool finds the cell bounds from the
-artwork itself, knocks the grey backdrop and its drop shadow out with a
-border-connected flood fill (the cat's near-black outline, warm fur and blue
-eyes all survive), and trims each frame:
+The sheets are not on a regular grid, so the tool finds the cell bounds from
+the artwork itself, knocks the grey backdrop and its drop shadow out with a
+border-connected flood fill (the cats' near-black outlines, warm fur and eyes
+all survive), and trims each frame:
 
 ```sh
-swift Tools/extract_frames.swift <sheet.jpg> MyApp/Resources/Frames 0.7
+# the sheets are different sizes and draw the cats at different sizes within
+# their cells, so the scale differs to make both cats the same size on screen
+# (0.67 was fitted so the two sets of 48 frames match in size)
+swift Tools/extract_frames.swift Sheets/cat-a.jpg "Walking Cat/Resources/Frames" 0.7  a_
+swift Tools/extract_frames.swift Sheets/cat-b.jpg "Walking Cat/Resources/Frames" 0.67 b_
 ```
 
-The trailing number is the scale the frames are cut at; the cat is drawn
-1:1 with those pixels, so it ends up roughly 120 points tall.
+The last argument is the file name prefix (`a_` / `b_`) so both cats can share
+one folder. The number before it is the scale the frames are cut at; the cats
+are drawn 1:1 with those pixels, so they end up roughly 120 points tall.
+
+### Regenerating the app icon
+
+The icon is the two cats sitting side by side on a macOS-style squircle. It is
+drawn from the sprite frames, so it stays in step with the artwork:
+
+```sh
+swift Tools/make_icon.swift          # Sheets/app-icon.png, 1024x1024
+./Tools/make_iconset.sh              # Walking Cat/Resources/AppIcon.icns
+```
+
+`make_icon.swift` takes the frame names to draw from (`a_r3c3.png` and
+`b_r3c3.png` — the sitting pose) and the size of the squircle in the 1024px
+canvas. `make_iconset.sh` runs `sips` and `iconutil` over the master to make
+the `.icns`; `build.sh` copies it into the bundle and `Info.plist` points at it
+with `CFBundleIconFile`.

@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Commands
+
+```sh
+./build.sh            # build build/DesktopCat.app (arm64, swiftc, ad-hoc signed)
+./build.sh run        # build, kill the running cat, launch
+./dist.sh             # dist/DesktopCat-macOS.zip (universal) + DesktopCat-Windows.zip
+```
+
+`dist.sh` needs the .NET SDK (`brew install --cask dotnet-sdk`) for the Windows half.
+
+Windows (run on Windows, nothing to install):
+
+```
+Windows\build.bat    # csc.exe from .NET Framework 4.x → Windows\DesktopCat.exe + Frames\
+```
+
+Asset pipeline:
+
+```sh
+swift Tools/extract_frames.swift Sheets/cat-a.jpg "Walking Cat/Resources/Frames" 0.7  a_
+swift Tools/extract_frames.swift Sheets/cat-b.jpg "Walking Cat/Resources/Frames" 0.67 b_
+swift Tools/make_icon.swift && ./Tools/make_iconset.sh   # Sheets/app-icon.png → AppIcon.icns
+```
+
+The per-sheet scale differs because the two sheets draw the cats at different sizes; the values are fitted so both cats come out the same height. Re-run `dist.sh`/`build.sh` after touching frames — they are copied into the bundle at build time, not referenced from the app.
+
+There are no tests and no linter. Behaviour is checked by hand with the drivers in `Tools/`: `whereis.swift` (print the pet window's bounds), `petclick.swift [dbl]` (click the cat where it is), `mouse.swift move|click|dblclick|jitter` (drive the cursor). They post CGEvent taps, so they need Accessibility permission.
+
+## Architecture
+
+**Two hand-kept-in-sync implementations, no shared code.** `Walking Cat/` is the macOS app (AppKit, Swift); `Windows/DesktopCat.cs` is the Windows port (WinForms, C#). Anything behavioural — the `Action` enum, the clip table, the tuning constants, the decision probabilities, the edge-wrap and floor logic, the menu — exists twice and must be edited twice. They have already drifted: the Size submenu and its `catScale` UserDefault are macOS-only.
+
+**Frames are the shared contract.** `Sheets/*.jpg` → `Tools/extract_frames.swift` → `Walking Cat/Resources/Frames/{a_,b_}r<row>c<col>.png`, 8 rows × 6 columns per cat, index = `row * 6 + col`. Row meaning: 0 idle, 1 walk, 2 run, 3 sit, 4 sleep, 5 leap, 6 paw, 7 stretch. Both platforms read the same PNGs (Windows gets a copy next to the exe). `Action.clip` hardcodes frame indices, so a re-cut sheet that reorders rows breaks both apps in the same way.
+
+**`CatPet` is the whole behaviour.** One instance per cat, each owning a borderless, click-through window at `.statusBar` level:
+
+- A 60 Hz `Timer` on the run loop (`tick`) advances the clip, moves, decides, and repositions the window. There is no display link and no idle path.
+- Clicks never reach the window (`ignoresMouseEvents`); a global `NSEvent` monitor hit-tests `catRect` instead. Single click is deferred 0.3 s so the second click of a double click can cancel it and send the cat away instead.
+- `decide` runs every 2.5–6.5 s and picks idle/walk/sit/play/stretch; a still mouse for 16 s makes it trot to a screen edge and sleep; a cursor moving faster than 450 pt/s triggers a chase.
+- `step` wraps the cat from one screen edge to the other (endless runner) *except* while `pendingSleep`, when it stops at the edge. `floor(at:)` looks up the bottom of the display under the cat's x, so multi-display setups with different heights work.
+- Away state (15–45 min) invalidates every timer, so the app does no work at all until the single wake timer fires or "Call the cat back".
+
+**`main.swift` is only the menu.** It owns the `NSStatusItem`, the `CatChoice` (Cocoa / Mango / Both), and the scale. A second cat gets `targetOffset: 130 * scale` so the two don't stack on the cursor. State lives in `UserDefaults` (`catChoice`, `catScale`); Windows persists the choice in `cats.txt` next to the exe instead.
+
+**Windows build constraint.** `build.bat` uses the C# 5 compiler that ships with Windows, so `DesktopCat.cs` must stay inside C# 5 (no `nameof`, no string interpolation, no expression-bodied members). The `.csproj` (`LangVersion 5`, `net48`) exists only so `dist.sh` can cross-compile from macOS.
+
+## Repo notes
+
+- There is no `.gitignore`; `build/` (including the built binary and a copy of every frame) and `dist/` are tracked, so any build dirties the working tree.
+- `Info.plist` at the repo root is the bundle's plist for both `build.sh` and the Xcode target (`GENERATE_INFOPLIST_FILE = NO`). `LSUIElement` is what keeps the app out of the Dock.
+- The Xcode project is a folder-synchronized target named "Walking Cat" that produces `DesktopCat.app`; `build.sh` is the faster loop and is what the README documents.
