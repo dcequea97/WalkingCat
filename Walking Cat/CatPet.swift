@@ -14,11 +14,15 @@ struct Clip {
     let loops: Bool
     /// Columns played once before `cols`: the sit-down, the crouch before a leap.
     var intro: [Int] = []
+    /// How long each frame is held, in play order. Empty means every frame
+    /// lasts 1/fps; a bite holds its contact frame longer than its lift.
+    var holds: [Double] = []
 }
 
 enum Action {
     case idle, walk, run, chase, sit, sleep, play, pounce, jump, stretch
     case trot, stalk, zoom, roll
+    case crouch, mount, bite, pinned, kicked
 
     var clip: Clip {
         switch self {
@@ -46,6 +50,15 @@ enum Action {
         case .zoom:    return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 20, loops: true)
         // The leap, played in the air while the view turns the cat right over.
         case .roll:    return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 7, loops: true)
+        // The mount-and-bite. The biter coils low, leaps onto the other cat
+        // and chomps at its neck; the other cat lies down and kicks.
+        case .crouch:  return Clip(row: 5, cols: [5, 0], fps: 1.6, loops: true)
+        case .mount:   return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 9, loops: false)
+        // The teeth going down onto the neck, then coming back up. The contact
+        // frame is held longer than the lift, so the bite reads as a bite.
+        case .bite:    return Clip(row: 6, cols: [4, 3], fps: 7, loops: true, holds: [0.19, 0.1])
+        case .pinned:  return Clip(row: 4, cols: [0], fps: 1, loops: true)
+        case .kicked:  return Clip(row: 5, cols: [0], fps: 1, loops: true)
         }
     }
 }
@@ -62,6 +75,17 @@ enum Social {
     case cuddle    // curl up together for a nap
     case parade    // trot along side by side
     case mirror    // the same moves at the same moment, like a little routine
+    case bite      // climb on top of the other cat and bite its neck
+}
+
+/// The stages of a mount-and-bite, in order.
+enum BiteStage {
+    case off       // not biting anybody
+    case stalk     // walking up to the other cat
+    case crouch    // the wind-up before the leap
+    case mount     // leaping onto the other cat's back
+    case chomp     // biting its neck
+    case leave     // hopping off again
 }
 
 // MARK: - Drawing
@@ -171,6 +195,19 @@ final class CatPet: NSObject {
     private let socialChance: Double = 0.6
     /// Further apart than this the cats can't see each other, so they only follow.
     private let greetRange: CGFloat = 520
+    // The mount-and-bite, as fractions of the pinned cat's frame width:
+    // where its neck is, where the biter's head is, and how high the biter
+    // rides with its paws beside the other cat's body.
+    private let biteNeck: CGFloat = 0.55
+    private let biteHead: CGFloat = 0.85
+    private let biteRide: CGFloat = 0.3
+    /// How long each part of the bite lasts.
+    private let biteCrouch: TimeInterval = 0.3
+    private let biteMount: TimeInterval = 0.56
+    private let biteChomp: TimeInterval = 1.45
+    private let biteLeave: TimeInterval = 0.6
+    /// How high the biter arcs over the other cat, in ride heights.
+    private let biteHop: CGFloat = 2
 
     // MARK: state
     private let sheet: CatSheet
@@ -223,6 +260,20 @@ final class CatPet: NSObject {
     private var isChaser = false
     /// In a game of chase, when the next pounce is allowed.
     private var pounceReadyAt: TimeInterval = 0
+    /// The stage of the mount-and-bite. The biter keeps it; the cat being
+    /// bitten reads it off the other cat.
+    private(set) var biteStage: BiteStage = .off
+    /// When the current stage of the bite started.
+    private var biteStart: TimeInterval = 0
+    /// Where the biter leaps from, and where it lands on the other cat.
+    private var biteFromX: CGFloat = 0
+    private var biteToX: CGFloat = 0
+    /// The frame of the chomp cycle the biter is on, so it knows when the
+    /// teeth land.
+    private var biteFrame = -1
+    /// When the pinned cat should kick, and when the kick is over.
+    private var biteKickAt: TimeInterval = 0
+    private var biteKickEnd: TimeInterval = 0
 
     /// The button is down on the cat (it might be a stroke rather than a click).
     private var pressing = false
@@ -459,7 +510,10 @@ final class CatPet: NSObject {
         stroke(mouse, dt)
         advanceClip(dt)
         move(dt, mouse: mouse)
-        if cooldown == 0, !petting, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
+        // A bite is a commitment: a chase in the middle of it would break the
+        // mount in half. A click still ends it (see `react`).
+        if cooldown == 0, !petting, clock < dartUntil, social != .bite,
+           abs(aim(at: mouse).x - x) > 130 {
             switch action {
             case .idle, .walk, .trot, .sit, .play, .stalk, .zoom:
                 // Less chasing: most of the time the cursor isn't worth it.
@@ -513,10 +567,9 @@ final class CatPet: NSObject {
 
     private func advanceClip(_ dt: TimeInterval) {
         clipTime += dt
-        let frameDuration = 1.0 / clip.fps
         let count = clip.intro.count + clip.cols.count
-        while clipTime >= frameDuration {
-            clipTime -= frameDuration
+        while clipTime >= frameDuration(framePos) {
+            clipTime -= frameDuration(framePos)
             framePos += 1
             if framePos >= count {
                 if clip.loops {
@@ -533,6 +586,12 @@ final class CatPet: NSObject {
         }
         view.current = currentImage
         view.needsDisplay = true
+    }
+
+    /// How long the frame on screen stays there.
+    private func frameDuration(_ pos: Int) -> TimeInterval {
+        if pos < clip.holds.count { return clip.holds[pos] }
+        return 1.0 / clip.fps
     }
 
     private var currentImage: CGImage? {
@@ -778,6 +837,11 @@ final class CatPet: NSObject {
         case .greet: setAction(.walk)
         case .play:  direction = Bool.random() ? 1 : -1; setAction(.run)
         case .parade: if chaser { direction = Bool.random() ? 1 : -1 }; setAction(.trot)
+        case .bite:
+            // The biter goes in for the kill. The cat being bitten sits and
+            // watches it coming.
+            biteStage = .stalk
+            if !chaser { setAction(.sit) }
         case .follow, .none, .leapfrog, .cuddle, .mirror: break
         }
     }
@@ -786,10 +850,11 @@ final class CatPet: NSObject {
         var kind = Social.follow        // too far apart to say hello: catch up first
         if abs(wrappedDx(to: other.x)) < greetRange {
             let roll = Double.random(in: 0...1)
-            kind = roll < 0.22 ? .greet : roll < 0.44 ? .play : roll < 0.60 ? .leapfrog
-                 : roll < 0.76 ? .parade : roll < 0.90 ? .mirror : .follow
+            kind = roll < 0.22 ? .greet : roll < 0.40 ? .play : roll < 0.52 ? .leapfrog
+                 : roll < 0.64 ? .bite : roll < 0.78 ? .parade : roll < 0.90 ? .mirror : .follow
         }
-        let duration = Double.random(in: 7...12)
+        // A bite has to walk up to the other cat first, so it gets longer.
+        let duration = kind == .bite ? 20 : Double.random(in: 7...12)
         join(kind, chaser: true, for: duration)
         // Everything but following takes two cats.
         if kind != .follow { other.join(kind, chaser: false, for: duration) }
@@ -799,6 +864,8 @@ final class CatPet: NSObject {
         guard social != .none else { return }
         social = .none
         socialCooldown = clock + Double.random(in: 10...25)
+        biteStage = .off
+        biteKickAt = 0
         if action == .sit || action == .play || action == .walk || action == .run
             || action == .trot || action == .zoom || action == .stalk {
             setAction(.idle)
@@ -961,7 +1028,153 @@ final class CatPet: NSObject {
             }
             if clock >= socialUntil { endSocial() }
 
+        case .bite:
+            if isChaser {
+                biteStep(dt, other)
+            } else {
+                bittenStep(other)
+            }
+
         case .none:
+            break
+        }
+    }
+
+    // MARK: the mount and the bite
+
+    /// The width of the frame the pinned cat lies in, and the width of the
+    /// frame the biter bites in.
+    private var pinnedWidth: CGFloat {
+        CGFloat(frames["r4c0"]?.width ?? Int(baseSize.width))
+    }
+
+    private var biteHeadWidth: CGFloat {
+        CGFloat(frames["r6c4"]?.width ?? Int(baseSize.width))
+    }
+
+    /// How high the biter rides: its paws are beside the pinned cat's body.
+    private var rideHeight: CGFloat {
+        biteRide * pinnedWidth * view.scale
+    }
+
+    /// Where the biter lands: its head on the other cat's neck. Whichever
+    /// side it came from, the head ends up on the neck.
+    private func mountSpot(on other: CatPet) -> CGFloat {
+        let neck = (biteNeck - 0.5) * pinnedWidth * view.scale
+        let head = (biteHead - 0.5) * biteHeadWidth * view.scale
+        return other.x + (wrappedDx(to: other.x) < 0 ? head - neck : neck - head)
+    }
+
+    /// Slow at the ends, quick in the middle.
+    private func smooth(_ t: Double) -> Double {
+        t * t * (3 - 2 * t)
+    }
+
+    /// The biter: up to the other cat, on top of it, and biting its neck.
+    private func biteStep(_ dt: TimeInterval, _ other: CatPet) {
+        let dx = wrappedDx(to: other.x)
+        let near = abs(dx)
+        let w = window.frame.width
+        // The pair always face the same way, so the biter's head can reach
+        // the other cat's neck whichever side it came from.
+        let mirrored = dx < 0
+
+        switch biteStage {
+        case .stalk:
+            if near > w * 0.45 {
+                direction = dx < 0 ? -1 : 1
+                setAction(.trot)         // `move` does the stepping
+            } else {
+                biteStage = .crouch
+                biteStart = clock
+                setAction(.crouch)
+            }
+
+        case .crouch:
+            // The wind-up: a beat of stillness before the leap.
+            setAction(.crouch)
+            if clock >= biteStart + biteCrouch {
+                biteStage = .mount
+                biteStart = clock
+                biteFromX = x
+                biteToX = mountSpot(on: other)
+                facingLeft = mirrored
+                setAction(.mount)
+                window.orderFrontRegardless()   // the biter is drawn over the other cat
+            }
+
+        case .mount:
+            // The leap onto the other cat's back.
+            let t = min(1, (clock - biteStart) / biteMount)
+            let e = CGFloat(smooth(t))
+            x = biteFromX + (biteToX - biteFromX) * e
+            jumpOffset = rideHeight * e + rideHeight * biteHop * CGFloat(sin(.pi * t))
+            if t >= 1 {
+                biteStage = .chomp
+                biteStart = clock
+                biteFrame = -1
+                setAction(.bite)
+            }
+
+        case .chomp:
+            // Chomp at the neck: the head goes down onto it and comes back up.
+            x = biteToX
+            jumpOffset = rideHeight
+            if framePos != biteFrame {
+                biteFrame = framePos
+                if framePos == 0 {
+                    // The teeth land: press the head in, and make the other
+                    // cat kick.
+                    jumpOffset = rideHeight - 7
+                    rotation = 0.05
+                    other.biteKickAt = other.clock
+                } else {
+                    rotation = 0
+                }
+            }
+            if clock >= biteStart + biteChomp {
+                biteStage = .leave
+                biteStart = clock
+                biteFromX = x
+                setAction(.mount)
+            }
+
+        case .leave:
+            // Hop off and land on the floor.
+            let t = min(1, (clock - biteStart) / biteLeave)
+            let e = CGFloat(smooth(t))
+            x = biteFromX + (mirrored ? 1 : -1) * 0.45 * pinnedWidth * view.scale * e
+            jumpOffset = rideHeight * (1 - e)
+            if t >= 1 {
+                setAction(.idle)
+                endSocial()
+            }
+
+        case .off:
+            break
+        }
+    }
+
+    /// The cat being bitten: it goes down, kicks when the teeth land, and
+    /// sits up again when the other cat hops off.
+    private func bittenStep(_ other: CatPet) {
+        // The pair face the same way, so the biter's head can reach the neck.
+        facingLeft = wrappedDx(to: other.x) > 0
+        switch other.biteStage {
+        case .stalk, .crouch:
+            setAction(.sit)              // watch it coming
+        case .mount:
+            setAction(.pinned)            // brace for it
+        case .chomp:
+            if biteKickAt > 0, clock >= biteKickAt {
+                biteKickAt = 0
+                biteKickEnd = clock + 0.2
+                setAction(.kicked)        // it kicks its legs out
+            }
+            if action == .kicked, clock >= biteKickEnd { setAction(.pinned) }
+        case .leave:
+            setAction(.sit)               // sit up and shake it off
+        case .off:
             break
         }
     }

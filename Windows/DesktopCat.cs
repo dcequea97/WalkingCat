@@ -27,26 +27,36 @@ namespace DesktopCat
         public readonly bool Loops;
         /// Columns played once before Cols: the sit-down, the crouch before a leap.
         public readonly int[] Intro;
+        /// How long each frame is held, in play order. Empty means every frame
+        /// lasts 1/Fps; a bite holds its contact frame longer than its lift.
+        public readonly double[] Holds;
 
         public Clip(int row, int[] cols, double fps, bool loops)
             : this(row, cols, fps, loops, new int[0]) { }
 
         public Clip(int row, int[] cols, double fps, bool loops, int[] intro)
+            : this(row, cols, fps, loops, intro, new double[0]) { }
+
+        public Clip(int row, int[] cols, double fps, bool loops, int[] intro, double[] holds)
         {
             Row = row;
             Cols = cols;
             Fps = fps;
             Loops = loops;
             Intro = intro;
+            Holds = holds;
         }
     }
 
-    enum Action { Idle, Walk, Run, Chase, Sit, Sleep, Play, Pounce, Jump, Stretch, Trot, Stalk, Zoom, Roll }
+    enum Action { Idle, Walk, Run, Chase, Sit, Sleep, Play, Pounce, Jump, Stretch, Trot, Stalk, Zoom, Roll, Crouch, Mount, Bite, Pinned, Kicked }
 
     // MARK: cat-to-cat behaviour
 
     /// What a cat is doing with the other cat, if anything.
-    enum Social { None, Greet, Follow, Play, Leapfrog, Cuddle, Parade, Mirror }
+    enum Social { None, Greet, Follow, Play, Leapfrog, Cuddle, Parade, Mirror, Bite }
+
+    /// The stages of a mount-and-bite, in order.
+    enum BiteStage { Off, Stalk, Crouch, Mount, Chomp, Leave }
 
     static class Clips
     {
@@ -78,6 +88,15 @@ namespace DesktopCat
                 case Action.Zoom:    return new Clip(2, new[] { 0, 1, 2, 3, 4, 5 }, 20, true);
                 // The leap, played in the air while the view turns the cat right over.
                 case Action.Roll:    return new Clip(5, new[] { 1, 2, 3, 4, 5 }, 7, true);
+                // The mount-and-bite. The biter coils low, leaps onto the other cat
+                // and chomps at its neck; the other cat lies down and kicks.
+                case Action.Crouch:  return new Clip(5, new[] { 5, 0 }, 1.6, true);
+                case Action.Mount:   return new Clip(5, new[] { 1, 2, 3, 4, 5 }, 9, false);
+                // The teeth going down onto the neck, then coming back up. The contact
+                // frame is held longer than the lift, so the bite reads as a bite.
+                case Action.Bite:    return new Clip(6, new[] { 4, 3 }, 7, true, new int[0], new[] { 0.19, 0.1 });
+                case Action.Pinned:  return new Clip(4, new[] { 0 }, 1, true);
+                case Action.Kicked:  return new Clip(5, new[] { 0 }, 1, true);
                 default: throw new ArgumentOutOfRangeException("a");
             }
         }
@@ -224,6 +243,19 @@ namespace DesktopCat
         const double SocialChance = 0.6;
         /// Further apart than this the cats can't see each other, so they only follow.
         const double GreetRange = 520;
+        // The mount-and-bite, as fractions of the pinned cat's frame width:
+        // where its neck is, where the biter's head is, and how high the biter
+        // rides with its paws beside the other cat's body.
+        const double BiteNeck = 0.55;
+        const double BiteHead = 0.85;
+        const double BiteRide = 0.3;
+        /// How long each part of the bite lasts.
+        const double BiteCrouch = 0.3;
+        const double BiteMount = 0.56;
+        const double BiteChomp = 1.45;
+        const double BiteLeave = 0.6;
+        /// How high the biter arcs over the other cat, in ride heights.
+        const double BiteHop = 2;
         const int VK_LBUTTON = 0x01;
         const int VK_RBUTTON = 0x02;
 
@@ -291,6 +323,18 @@ namespace DesktopCat
         bool isChaser;
         /// In a game of chase, when the next pounce is allowed.
         double pounceReadyAt;
+        /// The stage of the mount-and-bite. The biter keeps it; the cat being
+        /// bitten reads it off the other cat.
+        public BiteStage biteStage = BiteStage.Off;
+        /// When the current stage of the bite started.
+        double biteStart;
+        /// Where the biter leaps from, and where it lands on the other cat.
+        double biteFromX, biteToX;
+        /// The frame of the chomp cycle the biter is on, so it knows when the
+        /// teeth land.
+        int biteFrame = -1;
+        /// When the pinned cat should kick, and when the kick is over.
+        double biteKickAt, biteKickEnd;
 
         /// The button is down on the cat (it might be a stroke rather than a click).
         bool pressing;
@@ -512,7 +556,10 @@ namespace DesktopCat
             Stroke(mouse, dt);
             AdvanceClip(dt);
             Move(dt, mouse);
-            if (cooldown == 0 && !petting && clock < dartUntil && Math.Abs(AimX(mouse) - x) > 130)
+            // A bite is a commitment: a chase in the middle of it would break
+            // the mount in half. A click still ends it (see React).
+            if (cooldown == 0 && !petting && clock < dartUntil && social != Social.Bite
+                && Math.Abs(AimX(mouse) - x) > 130)
             {
                 switch (action)
                 {
@@ -633,11 +680,10 @@ namespace DesktopCat
         void AdvanceClip(double dt)
         {
             clipTime += dt;
-            double frameDuration = 1.0 / clip.Fps;
             int count = clip.Intro.Length + clip.Cols.Length;
-            while (clipTime >= frameDuration)
+            while (clipTime >= FrameDuration(framePos))
             {
-                clipTime -= frameDuration;
+                clipTime -= FrameDuration(framePos);
                 framePos++;
                 if (framePos >= count)
                 {
@@ -654,6 +700,13 @@ namespace DesktopCat
                 }
             }
             if (fade < 1) fade = Math.Min(1, fade + dt / FadeDuration);
+        }
+
+        /// How long the frame on screen stays there.
+        double FrameDuration(int pos)
+        {
+            if (pos < clip.Holds.Length) return clip.Holds[pos];
+            return 1.0 / clip.Fps;
         }
 
         Bitmap CurrentImage
@@ -950,6 +1003,13 @@ namespace DesktopCat
                 if (chaser) direction = Rng.Next(2) == 0 ? 1 : -1;
                 SetAction(Action.Trot);
             }
+            else if (kind == Social.Bite)
+            {
+                // The biter goes in for the kill. The cat being bitten sits and
+                // watches it coming.
+                biteStage = BiteStage.Stalk;
+                if (!chaser) SetAction(Action.Sit);
+            }
         }
 
         void StartSocial(CatPet other)
@@ -958,11 +1018,12 @@ namespace DesktopCat
             if (Math.Abs(WrappedDx(other.x)) < GreetRange)
             {
                 double roll = Rng.NextDouble();
-                kind = roll < 0.22 ? Social.Greet : roll < 0.44 ? Social.Play
-                     : roll < 0.60 ? Social.Leapfrog : roll < 0.76 ? Social.Parade
-                     : roll < 0.90 ? Social.Mirror : Social.Follow;
+                kind = roll < 0.22 ? Social.Greet : roll < 0.40 ? Social.Play
+                     : roll < 0.52 ? Social.Leapfrog : roll < 0.64 ? Social.Bite
+                     : roll < 0.78 ? Social.Parade : roll < 0.90 ? Social.Mirror : Social.Follow;
             }
-            double duration = 7 + Rng.NextDouble() * 5;
+            // A bite has to walk up to the other cat first, so it gets longer.
+            double duration = kind == Social.Bite ? 20 : 7 + Rng.NextDouble() * 5;
             Join(kind, true, duration);
             // Everything but following takes two cats.
             if (kind != Social.Follow) other.Join(kind, false, duration);
@@ -973,6 +1034,8 @@ namespace DesktopCat
             if (social == Social.None) return;
             social = Social.None;
             socialCooldown = clock + 10 + Rng.NextDouble() * 15;
+            biteStage = BiteStage.Off;
+            biteKickAt = 0;
             if (action == Action.Sit || action == Action.Play
                 || action == Action.Walk || action == Action.Run
                 || action == Action.Trot || action == Action.Zoom || action == Action.Stalk)
@@ -1188,6 +1251,181 @@ namespace DesktopCat
                     }
                     if (clock >= socialUntil) EndSocial();
                     break;
+
+                case Social.Bite:
+                    if (isChaser) BiteStep(dt, other);
+                    else BittenStep(other);
+                    break;
+            }
+        }
+
+        // MARK: the mount and the bite
+
+        /// The width of the frame the pinned cat lies in, and the width of the
+        /// frame the biter bites in.
+        double PinnedWidth
+        {
+            get
+            {
+                Bitmap f;
+                return frames.TryGetValue("r4c0", out f) ? f.Width : baseW;
+            }
+        }
+
+        double BiteHeadWidth
+        {
+            get
+            {
+                Bitmap f;
+                return frames.TryGetValue("r6c4", out f) ? f.Width : baseW;
+            }
+        }
+
+        /// How high the biter rides: its paws are beside the pinned cat's body.
+        double RideHeight
+        {
+            get { return BiteRide * PinnedWidth * scale; }
+        }
+
+        /// Where the biter lands: its head on the other cat's neck. Whichever
+        /// side it came from, the head ends up on the neck.
+        double MountSpot(CatPet other)
+        {
+            double neck = (BiteNeck - 0.5) * PinnedWidth * scale;
+            double head = (BiteHead - 0.5) * BiteHeadWidth * scale;
+            return other.x + (WrappedDx(other.x) < 0 ? head - neck : neck - head);
+        }
+
+        /// Slow at the ends, quick in the middle.
+        static double Smooth(double t)
+        {
+            return t * t * (3 - 2 * t);
+        }
+
+        /// The biter: up to the other cat, on top of it, and biting its neck.
+        void BiteStep(double dt, CatPet other)
+        {
+            double dx = WrappedDx(other.x);
+            double near = Math.Abs(dx);
+            // The pair always face the same way, so the biter's head can reach
+            // the other cat's neck whichever side it came from.
+            bool mirrored = dx < 0;
+
+            if (biteStage == BiteStage.Stalk)
+            {
+                if (near > w * 0.45)
+                {
+                    direction = dx < 0 ? -1 : 1;
+                    SetAction(Action.Trot);      // Move does the stepping
+                }
+                else
+                {
+                    biteStage = BiteStage.Crouch;
+                    biteStart = clock;
+                    SetAction(Action.Crouch);
+                }
+            }
+            else if (biteStage == BiteStage.Crouch)
+            {
+                // The wind-up: a beat of stillness before the leap.
+                SetAction(Action.Crouch);
+                if (clock >= biteStart + BiteCrouch)
+                {
+                    biteStage = BiteStage.Mount;
+                    biteStart = clock;
+                    biteFromX = x;
+                    biteToX = MountSpot(other);
+                    facingLeft = mirrored;
+                    SetAction(Action.Mount);
+                    window.BringToFront();        // the biter is drawn over the other cat
+                }
+            }
+            else if (biteStage == BiteStage.Mount)
+            {
+                // The leap onto the other cat's back.
+                double t = Math.Min(1, (clock - biteStart) / BiteMount);
+                double e = Smooth(t);
+                x = biteFromX + (biteToX - biteFromX) * e;
+                jumpOffset = RideHeight * e + RideHeight * BiteHop * Math.Sin(Math.PI * t);
+                if (t >= 1)
+                {
+                    biteStage = BiteStage.Chomp;
+                    biteStart = clock;
+                    biteFrame = -1;
+                    SetAction(Action.Bite);
+                }
+            }
+            else if (biteStage == BiteStage.Chomp)
+            {
+                // Chomp at the neck: the head goes down onto it and comes back up.
+                x = biteToX;
+                jumpOffset = RideHeight;
+                if (framePos != biteFrame)
+                {
+                    biteFrame = framePos;
+                    if (framePos == 0)
+                    {
+                        // The teeth land: press the head in, and make the other
+                        // cat kick.
+                        jumpOffset = RideHeight - 7;
+                        rotation = -3;
+                        other.biteKickAt = other.clock;
+                    }
+                    else
+                    {
+                        rotation = 0;
+                    }
+                }
+                if (clock >= biteStart + BiteChomp)
+                {
+                    biteStage = BiteStage.Leave;
+                    biteStart = clock;
+                    biteFromX = x;
+                    SetAction(Action.Mount);
+                }
+            }
+            else if (biteStage == BiteStage.Leave)
+            {
+                // Hop off and land on the floor.
+                double t = Math.Min(1, (clock - biteStart) / BiteLeave);
+                double e = Smooth(t);
+                x = biteFromX + (mirrored ? 1 : -1) * 0.45 * PinnedWidth * scale * e;
+                jumpOffset = RideHeight * (1 - e);
+                if (t >= 1)
+                {
+                    SetAction(Action.Idle);
+                    EndSocial();
+                }
+            }
+        }
+
+        /// The cat being bitten: it goes down, kicks when the teeth land, and
+        /// sits up again when the other cat hops off.
+        void BittenStep(CatPet other)
+        {
+            // The pair face the same way, so the biter's head can reach the neck.
+            facingLeft = WrappedDx(other.x) > 0;
+            if (other.biteStage == BiteStage.Stalk || other.biteStage == BiteStage.Crouch)
+            {
+                SetAction(Action.Sit);              // watch it coming
+            }
+            else if (other.biteStage == BiteStage.Mount)
+            {
+                SetAction(Action.Pinned);            // brace for it
+            }
+            else if (other.biteStage == BiteStage.Chomp)
+            {
+                if (biteKickAt > 0 && clock >= biteKickAt)
+                {
+                    biteKickAt = 0;
+                    biteKickEnd = clock + 0.2;
+                    SetAction(Action.Kicked);        // it kicks its legs out
+                }
+                if (action == Action.Kicked && clock >= biteKickEnd) SetAction(Action.Pinned);
+            }
+            else if (other.biteStage == BiteStage.Leave)
+            {
+                SetAction(Action.Sit);               // sit up and shake it off
             }
         }
 

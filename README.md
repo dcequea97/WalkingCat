@@ -66,6 +66,7 @@ Your choice of cats is remembered between launches.
 | Greets | two cats on screen: they walk up to each other, sit nose to nose, and paw at each other |
 | Follows | one cat trots after the other for a while (it catches up first if they are far apart) |
 | Plays | one cat chases the other and pounces when it catches it; then the other one chases |
+| Bites | one cat creeps up, crouches, leaps onto the other's back and bites its neck; the one underneath kicks and squirms, then sits up and shakes it off |
 
 With both cats on screen they do these things together every so often, as
 long as neither is asleep, away, or chasing your cursor. Clicking a cat, or

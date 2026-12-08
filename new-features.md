@@ -10,7 +10,7 @@ Ideas raised in the group chat (2026-04-12). Names only — nothing here is buil
 4. **Olaf** — Piter's orange-and-white cat, green eyes, pink nose. *Piter*
 5. **Black cat** — to keep Catarsis company. *Dilan*
 6. **Cat from photos** — turn reference photos of a real cat into a sprite sheet (Gemini prompt for an 8-animation sheet), then add it as a new cat. *David, Piter, Kevin*
-7. **Cats interact with each other** — when two cats are on screen, they play / greet / follow each other. *Kevin* — **done on macOS and Windows** (greet: walk up, sit nose to nose, paw; follow: trot after the other cat; play: chase and pounce, swapping who chases). Later added: leapfrog, a side-by-side parade, a mirrored routine, and curling up together for a nap.
+7. **Cats interact with each other** — when two cats are on screen, they play / greet / follow each other. *Kevin* — **done on macOS and Windows** (greet: walk up, sit nose to nose, paw; follow: trot after the other cat; play: chase and pounce, swapping who chases). Later added: leapfrog, a side-by-side parade, a mirrored routine, curling up together for a nap, and one cat climbing on top of the other and biting its neck.
 8. **Never hide behind the menu bar** — the cat shows above the bar, then suddenly drops behind it. *Kevin*
 
 ## Behaviour
