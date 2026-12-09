@@ -24,6 +24,7 @@ enum Action {
     case trot, stalk, zoom, roll
     case crouch, mount, bite, pinned, kicked
     case eat, drink, dig
+    case dive
 
     func clip(for sheet: CatSheet) -> Clip {
         switch self {
@@ -102,6 +103,14 @@ enum Action {
             return Clip(row: 6, cols: [4, 3], fps: 7, loops: true, holds: [0.15, 0.15])
         case .dig:
             return Clip(row: 6, cols: [0, 6, 1, 7, 2, 7, 1, 6], fps: 13.0, loops: true)
+        // The dive for the ball: a lunge, then the face down on the ball and
+        // held there. The contact frame starts at 0.18 s in both sheets, so
+        // the ball reaches the cat's nose exactly when the head goes down.
+        case .dive:
+            if sheet == .mango {
+                return Clip(row: 6, cols: [3, 3], fps: 11, loops: false, intro: [4], holds: [0.18, 0.34, 0.16])
+            }
+            return Clip(row: 6, cols: [4, 4], fps: 11, loops: false, intro: [3, 8], holds: [0.09, 0.09, 0.34, 0.16])
         }
     }
 }
@@ -129,6 +138,15 @@ enum BiteStage {
     case mount     // leaping onto the other cat's back
     case chomp     // biting its neck
     case leave     // hopping off again
+}
+
+/// What the cat is doing with the ball, if anything.
+enum BallPlay {
+    case none
+    case chase   // running after it
+    case dive    // diving for it, nose first
+    case carry   // holding it in its mouth
+    case bat     // knocking it away again
 }
 
 // MARK: - Personality & visual reactions
@@ -1802,6 +1820,21 @@ final class CatPet: NSObject {
     private let pounceSpeed: CGFloat = 360
     /// Further apart than this the cats can't see each other, so they only follow.
     private let greetRange: CGFloat = 520
+    // The ball game.
+    /// How close the cat has to be before it dives for the ball.
+    private let ballCatchRange: CGFloat = 58
+    /// How high above the floor the ball can be and still be caught.
+    private let ballCatchHeight: CGFloat = 54
+    /// How long the dive lasts.
+    private let diveDuration: TimeInterval = 0.68
+    /// When the ball reaches the cat's nose during the dive.
+    private let diveContact: TimeInterval = 0.18
+    /// How long the cat takes to lift the ball up into its mouth.
+    private let carryLift: TimeInterval = 0.35
+    /// How long the cat holds the ball before knocking it away.
+    private let carryHold: TimeInterval = 0.95
+    /// How long the paw swipe takes.
+    private let batTime: TimeInterval = 0.40
     // The mount-and-bite, as fractions of the pinned cat's frame width:
     // where its neck is, where the biter's head is, and how high the biter
     // rides with its paws beside the other cat's body.
@@ -1994,6 +2027,7 @@ final class CatPet: NSObject {
         if action == .sleep { return "Napping" }
         if petting { return "Purring" }
         if isPerched { return "On window" }
+        if ballPlay != .none { return "Chasing the ball" }
         if social != .none { return "Playing together" }
         if action == .play || action == .zoom || action == .chase { return "Playful" }
         if action == .walk { return "Walking" }
@@ -2040,6 +2074,25 @@ final class CatPet: NSObject {
     private var biteFrame = -1
     private var biteKickAt: TimeInterval = 0
     private var biteKickEnd: TimeInterval = 0
+
+    // MARK: the ball
+    /// The ball the user throws and the cats play with.
+    weak var ball: BallToy?
+    private var ballPlay: BallPlay = .none
+    /// Time spent in the current stage of the ball game.
+    private var ballT: TimeInterval = 0
+    /// Where the ball was, and where the cat was, when the dive started.
+    private var ballCatchFrom = CGPoint.zero
+    private var ballCatchFromX: CGFloat = 0
+    private var ballCatchToX: CGFloat = 0
+    /// Where the ball was picked up from, so it can be lifted into the mouth.
+    private var ballCarryFrom = CGPoint.zero
+    /// The cat will not go after the ball again until this time.
+    private var ballChaseAt: TimeInterval = 0
+    /// How many times this cat has fetched the ball since the user threw it.
+    private var ballCatches = 0
+    /// Told when the cat goes into (or out of) a fullscreen app.
+    var onFullscreenChange: ((Bool) -> Void)?
 
     /// The button is down on the cat (it might be a stroke rather than a click).
     private var pressing = false
@@ -2130,6 +2183,7 @@ final class CatPet: NSObject {
         guard energy > 28 && (boredom > 20 || Double.random(in: 0...1) < 0.55) else { return }
         pendingSleep = false
         endSocial()
+        endBallPlay()
         scratchCooldown = 0
         if isPerched { hopDown() }
         goal = .goScratch
@@ -2144,6 +2198,7 @@ final class CatPet: NSObject {
         if bladder > 42 {
             pendingSleep = false
             endSocial()
+            endBallPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goLitter
@@ -2159,6 +2214,7 @@ final class CatPet: NSObject {
             begCooldown = 0
             pendingSleep = false
             endSocial()
+            endBallPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goEat
@@ -2168,6 +2224,7 @@ final class CatPet: NSObject {
             begCooldown = 0
             pendingSleep = false
             endSocial()
+            endBallPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goDrink
@@ -2346,6 +2403,7 @@ final class CatPet: NSObject {
         monitor = nil
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
+        endBallPlay()
         partner = nil
         catRect = .zero
         window.orderOut(nil)
@@ -2363,6 +2421,7 @@ final class CatPet: NSObject {
         biteStage = .off
         biteKickAt = 0
         goal = .none
+        endBallPlay()
         pendingSleep = false
         saveNeeds()
         perchLedge = nil
@@ -2423,6 +2482,7 @@ final class CatPet: NSObject {
     private func setFullscreenHidden(_ hidden: Bool) {
         guard isFullscreenHidden != hidden else { return }
         isFullscreenHidden = hidden
+        onFullscreenChange?(hidden)
         if hidden {
             pressing = false
             petting = false
@@ -2602,6 +2662,7 @@ final class CatPet: NSObject {
 
     private func triggerBreakReminder(mouse: CGPoint) {
         endSocial()
+        endBallPlay()
         pendingSleep = false
         facingLeft = mouse.x < x
         breakNudgePlay = true
@@ -2836,6 +2897,7 @@ final class CatPet: NSObject {
         }
         decide(dt, mouse: mouse)
         socialStep(dt)
+        ballStep(dt)
         stepMonitorCross(dt)
         updateParticles(dt)
         placeWindow()
@@ -2884,7 +2946,7 @@ final class CatPet: NSObject {
             thirst = min(100, thirst + 0.050 * dt)
             boredom = min(100, boredom + (petting ? -2.5 : 0.55) * dt)
         }
-        if petting || isPerched || social != .none {
+        if petting || isPerched || social != .none || ballPlay != .none {
             boredom = max(0, boredom - 2.2 * dt)
         }
         if petting {
@@ -3280,6 +3342,7 @@ final class CatPet: NSObject {
             pettedFor = 0
             goal = .none
             endSocial()                    // a stroke comes before the other cat
+            endBallPlay()                  // ...and before the ball
             setAction(.sit)
         }
         if petting {
@@ -3369,14 +3432,14 @@ final class CatPet: NSObject {
             facingLeft = direction < 0
             let stepPhase = Double(framePos) + clipTime * clip.fps
             jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 2.5 * view.scale
-            if goal == .none && social == .none {
+            if goal == .none && social == .none && ballPlay == .none {
                 step(direction * walkSpeed * spd * CGFloat(dt))
             }
         case .trot:
             facingLeft = direction < 0
             let stepPhase = Double(framePos) + clipTime * clip.fps
             jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 4.0 * view.scale
-            if goal == .none && social == .none {
+            if goal == .none && social == .none && ballPlay == .none {
                 step(direction * trotSpeed * spd * CGFloat(dt))
             }
         case .stalk:
@@ -3409,7 +3472,7 @@ final class CatPet: NSObject {
             }
         case .run:
             facingLeft = direction < 0
-            if goal == .none && social == .none {
+            if goal == .none && social == .none && ballPlay == .none {
                 step(direction * runSpeed * spd * CGFloat(dt))
             }
         case .chase:
@@ -3572,6 +3635,9 @@ final class CatPet: NSObject {
                         if Self.screen(at: house.houseRect.midX) == cur { targetOnCurrentScreen = true }
                     } else if action == .chase {
                         if Self.screen(at: lastMouse.x) == cur { targetOnCurrentScreen = true }
+                    } else if ballPlay == .chase, let b = ball {
+                        // Don't walk off to another display while the ball is right here.
+                        if Self.screen(at: b.pos.x) == cur { targetOnCurrentScreen = true }
                     }
 
                     let edgeX = goingRightSeam ? (cur.frame.maxX - half) : (cur.frame.minX + half)
@@ -3639,7 +3705,8 @@ final class CatPet: NSObject {
         let hiWait = max(5.0, 8.0 - personality.energy * 1.6)
         decisionIn = Double.random(in: loWait...hiWait)
 
-        if social != .none || petting || hoppingSurface || goal != .none || crossPhase != .none { return }
+        if social != .none || petting || hoppingSurface || goal != .none || crossPhase != .none
+            || ballPlay != .none { return }
 
         // Real autonomous naps: moving the mouse does NOT wake the cat!
         // It wakes naturally once rested (or if clicked / bowl refilled while hungry).
@@ -3860,6 +3927,7 @@ final class CatPet: NSObject {
             return
         }
         endSocial()                       // the user always comes first
+        endBallPlay()
         goal = .none
         pendingSleep = false
         cooldown = 2.0
@@ -3875,13 +3943,217 @@ final class CatPet: NSObject {
         }
     }
 
+    // MARK: the ball
+
+    /// The ball went flying: go and get it. A ball the user threw always
+    /// gets picked up again, even if the cat had lost interest in it.
+    func notifyBallThrown(byCat: Bool) {
+        guard !isAway, !isFullscreenHidden, !inHouse, !petting, !pendingSleep else { return }
+        guard action != .sleep, ballPlay == .none else { return }
+        if byCat, clock < ballChaseAt { return }
+        goal = .none
+        endSocial()
+        ballPlay = .chase
+        ballT = 0
+        ballCatches = 0
+    }
+
+    /// The user took the ball out of the cat's mouth.
+    func letBallGo() {
+        ballPlay = .none
+        ballChaseAt = clock + 1.0
+        if action == .dive { setAction(.idle) }
+        decisionIn = 1.5
+    }
+
+    /// The cat has lost interest in the ball.
+    private func endBallPlay() {
+        guard ballPlay != .none else { return }
+        ballPlay = .none
+        ballChaseAt = clock + 1.2
+        if ball?.holder === self {
+            ball?.releaseBall(velocity: CGPoint(x: (facingLeft ? -1 : 1) * 90, y: 130))
+        }
+        if action == .dive { setAction(.idle) }
+        decisionIn = 1.5
+    }
+
+    /// How far in front of the cat's centre its face is, and how high off the
+    /// floor the nose is, in points at full size. Measured from the nose in the
+    /// contact frame of the paw row (row 6) of each sheet.
+    private var ballFaceOffset: CGPoint {
+        sheet == .cocoa ? CGPoint(x: 55, y: 40) : CGPoint(x: 63, y: 45)
+    }
+
+    /// Where the nose sits in a sitting frame (row 3, column 4), as a fraction
+    /// of the frame, so the ball keeps up with the head while the cat sits.
+    private var ballMouthFraction: CGPoint {
+        sheet == .cocoa ? CGPoint(x: 0.586, y: 0.67) : CGPoint(x: 0.56, y: 0.70)
+    }
+
+    /// The size of the frame on screen right now, unscaled.
+    private var currentFrameSize: CGSize {
+        guard let img = currentImage else { return baseSize }
+        return CGSize(width: CGFloat(img.width), height: CGFloat(img.height))
+    }
+
+    /// Where the cat's face is, in world coordinates.
+    private func facePoint() -> CGPoint {
+        let s = view.scale
+        return CGPoint(x: x + (facingLeft ? -1 : 1) * ballFaceOffset.x * s,
+                       y: currentSurfaceY + jumpOffset + ballFaceOffset.y * s)
+    }
+
+    /// Where the ball sits in the cat's mouth, in world coordinates.
+    private func mouthPoint() -> CGPoint {
+        let s = view.scale
+        let size = currentFrameSize
+        let f = ballMouthFraction
+        let dx = size.width * (f.x - 0.5) * s
+        let dy = size.height * f.y * s
+        return CGPoint(x: x + (facingLeft ? -dx : dx),
+                       y: currentSurfaceY + jumpOffset + dy)
+    }
+
+    /// Runs every frame while the cat is playing with the ball.
+    private func ballStep(_ dt: TimeInterval) {
+        guard ballPlay != .none, let ball else { return }
+        ballT += dt
+        switch ballPlay {
+        case .none: break
+        case .chase:
+            if ballT > 14 { endBallPlay(); break }   // the ball got away
+            chaseBall(ball, dt)
+        case .dive:  diveBall(ball)
+        case .carry: carryBall(ball)
+        case .bat:   batBall(ball)
+        }
+    }
+
+    /// Run after the ball, and wait for it to come down.
+    private func chaseBall(_ ball: BallToy, _ dt: TimeInterval) {
+        if clock < ballChaseAt {
+            // Still getting its breath back after batting the ball away.
+            setAction(.sit)
+            return
+        }
+        // The other cat has it: go over and watch.
+        if let holder = ball.holder, holder !== self {
+            let dx = ball.pos.x - x
+            direction = dx < 0 ? -1 : 1
+            facingLeft = direction < 0
+            if abs(dx) > window.frame.width * 1.1 {
+                setAction(.trot)
+                step(direction * trotSpeed * speedScale * CGFloat(dt))
+            } else {
+                setAction(.sit)
+            }
+            return
+        }
+
+        let dx = ball.pos.x - x
+        direction = dx < 0 ? -1 : 1
+        facingLeft = direction < 0
+        let dist = abs(dx)
+        let low = ball.pos.y - CatPet.floor(at: ball.pos.x) < ballCatchHeight * view.scale
+
+        // The cat dives for the ball when it is a lunge away, or when the ball
+        // is already under its feet (a ball in the corner is out of reach).
+        let half = window.frame.width / 2
+        if (dist < ballCatchRange * view.scale || dist < half) && low {
+            startBallDive(ball)
+            return
+        }
+        if dist > 240 {
+            setAction(.run)
+            step(direction * runSpeed * speedScale * CGFloat(dt))
+        } else if dist > 22 {
+            setAction(.trot)
+            step(direction * trotSpeed * speedScale * CGFloat(dt))
+        } else {
+            // Right underneath it: wait for it to come down.
+            setAction(.sit)
+        }
+    }
+
+    /// Dive for the ball and land on it.
+    private func startBallDive(_ ball: BallToy) {
+        ballCatches += 1
+        guard ball.catchBall(by: self) else { return }
+        ballPlay = .dive
+        ballT = 0
+        ballCatchFrom = ball.pos
+        ballCatchFromX = x
+        // Slide forward so that the cat's face lands exactly on the ball. The
+        // cat never slides backwards: it dives onto a ball it is standing on.
+        let target = ball.pos.x - (facePoint().x - x)
+        ballCatchToX = direction > 0 ? max(target, x) : min(target, x)
+        setAction(.dive)
+    }
+
+    /// The dive itself: the cat slides onto the ball and the ball drops
+    /// into its face.
+    private func diveBall(_ ball: BallToy) {
+        let t = min(1, ballT / diveDuration)
+        let e = CGFloat(smooth(t))
+        let b = bounds
+        x = min(max(ballCatchFromX + (ballCatchToX - ballCatchFromX) * e, b.lo), b.hi)
+        let face = facePoint()
+        let ce = CGFloat(smooth(min(1, ballT / diveContact)))
+        ball.pos = CGPoint(x: ballCatchFrom.x + (face.x - ballCatchFrom.x) * ce,
+                           y: ballCatchFrom.y + (face.y - ballCatchFrom.y) * ce)
+        if t >= 1 {
+            ballPlay = .carry
+            ballT = 0
+            ballCarryFrom = face
+            setAction(.sit)
+        }
+    }
+
+    /// The cat holds the ball in its mouth.
+    private func carryBall(_ ball: BallToy) {
+        let mouth = mouthPoint()
+        if ballT < carryLift {
+            // Picking the ball up off the floor and lifting it.
+            let e = CGFloat(smooth(ballT / carryLift))
+            ball.pos = CGPoint(x: ballCarryFrom.x + (mouth.x - ballCarryFrom.x) * e,
+                               y: ballCarryFrom.y + (mouth.y - ballCarryFrom.y) * e)
+        } else {
+            ball.pos = mouth
+        }
+        if ballT >= carryHold {
+            ballPlay = .bat
+            ballT = 0
+            setAction(.play)
+        }
+    }
+
+    /// The cat knocks the ball away again.
+    private func batBall(_ ball: BallToy) {
+        ball.pos = mouthPoint()
+        if ballT >= batTime {
+            let s = view.scale
+            ball.releaseBall(velocity: CGPoint(x: (facingLeft ? -1 : 1) * 330 * s, y: 290 * s))
+            ballChaseAt = clock + 1.4
+            decisionIn = 1.5
+            // The cat goes after it again, unless it has had enough.
+            if ballCatches >= 3 {
+                ballPlay = .none
+                ballChaseAt = clock + 45
+            } else {
+                ballPlay = .chase
+                ballT = 0
+            }
+        }
+    }
+
     // MARK: cat-to-cat
 
     /// True while this cat can be socialised with: on screen, on the floor, awake,
     /// not already busy with the other cat, and not mid one-shot animation.
     var isFree: Bool {
         !isAway && !isFullscreenHidden && !introActive && !inHouse && !isPerched && !hoppingSurface && !pendingSleep && !petting
-            && goal == .none && social == .none
+            && goal == .none && social == .none && ballPlay == .none
             && action != .sleep && action != .chase
             && action != .pounce && action != .jump && action != .stretch && action != .roll
     }

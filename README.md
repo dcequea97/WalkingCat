@@ -3,7 +3,8 @@
 A cat that lives on your desktop. It walks around the bottom of the screen,
 runs after your cursor, jumps, stretches, plays, and curls up on the taskbar to
 sleep. Click it and it reacts. Double click it and it goes off to do its own
-thing for a while.
+thing for a while. There is a little ball on the desk too: pick it up, throw
+it, and the cats will chase it down and catch it.
 
 There are two cats — **Cocoa**, a brown-and-white one with blue eyes, and **Mango**,
 a cream-and-orange one with green eyes. Pick either one, or let them both live on your screen.
@@ -67,6 +68,8 @@ Your choice of cats is remembered between launches.
 | Follows | one cat trots after the other for a while (it catches up first if they are far apart) |
 | Plays | one cat chases the other and pounces when it catches it; then the other one chases |
 | Bites | one cat creeps up, crouches, leaps onto the other's back and bites its neck; the one underneath kicks and squirms, then sits up and shakes it off |
+| Chases the ball | you throw the ball; the cats run after it, dive for it and catch it in their mouths |
+| Plays with the ball | the cat that caught it holds it, then bats it away and goes after it again (and so does the other cat) |
 
 With both cats on screen they do these things together every so often, as
 long as neither is asleep, away, or chasing your cursor. Clicking a cat, or
@@ -81,6 +84,18 @@ Clicks pass straight through the cat to whatever is underneath, so it never
 interrupts what you are doing. It draws above every window and the Dock, and
 follows the cursor across displays. Two cats aim at slightly different spots
 so they don't pile up on each other.
+
+## The ball
+
+A small pink ball sits on the desk by the bowls. Press the mouse on it, drag
+it where you want it and let go: the ball flies off with the speed you
+flicked it at, bounces along the floor and off the edges of the desktop.
+
+The cats notice. They run after it, and when it drops low enough near one of
+them it dives for it and catches it in its mouth — then holds it for a moment,
+knocks it away again and goes after it. With two cats on screen they take
+turns. The ball can be picked up and thrown again at any time, even out of a
+cat's mouth.
 
 While a cat is away the app goes idle (no timers, no CPU). It comes back on
 its own and stretches, or you can bring it back early with **Call the cat
@@ -103,6 +118,7 @@ confirmation: right-click → Open on macOS, "More info → Run anyway" on Windo
 ```
 Walking Cat/main.swift      app entry point, menu bar item, cat switching
 Walking Cat/CatPet.swift    window, animation, and the behaviour state machine
+Walking Cat/BallToy.swift   the throwable ball: physics, and the throw itself
 Walking Cat/Resources/Frames  96 sprite frames (a_r0c0.png, b_r0c0.png, …)
 Walking Cat/Resources/AppIcon.icns  the app icon — both cats on a squircle
 Sheets/cat-a.jpg            source sheet for Cocoa

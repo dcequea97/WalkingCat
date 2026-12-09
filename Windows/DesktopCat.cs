@@ -50,7 +50,7 @@ namespace DesktopCat
         }
     }
 
-    enum Action { Idle, Walk, Run, Chase, Sit, Lounge, Sleep, Play, Pounce, Jump, Stretch, Trot, Stalk, Zoom, Roll, Crouch, Mount, Bite, Pinned, Kicked, Eat, Drink, Dig }
+    enum Action { Idle, Walk, Run, Chase, Sit, Lounge, Sleep, Play, Pounce, Jump, Stretch, Trot, Stalk, Zoom, Roll, Crouch, Mount, Bite, Pinned, Kicked, Eat, Drink, Dig, Dive }
 
     // MARK: cat-to-cat behaviour
 
@@ -59,6 +59,9 @@ namespace DesktopCat
 
     /// The stages of a mount-and-bite, in order.
     enum BiteStage { Off, Stalk, Crouch, Mount, Chomp, Leave }
+
+    /// What the cat is doing with the ball, if anything.
+    enum BallPlay { None, Chase, Dive, Carry, Bat }
 
     static class Clips
     {
@@ -133,6 +136,13 @@ namespace DesktopCat
                     return new Clip(6, new[] { 4, 3 }, 6.5, true, new int[0], new[] { 0.15, 0.15 });
                 case Action.Dig:
                     return new Clip(6, new[] { 0, 6, 1, 7, 2, 7, 1, 6 }, 13.0, true);
+                // The dive for the ball: a lunge, then the face down on the ball and
+                // held there. The contact frame starts at 0.18 s in both sheets, so
+                // the ball reaches the cat's nose exactly when the head goes down.
+                case Action.Dive:
+                    if (sheet == CatSheet.Mango)
+                        return new Clip(6, new[] { 3, 3 }, 11, false, new[] { 4 }, new[] { 0.18, 0.34, 0.16 });
+                    return new Clip(6, new[] { 4, 4 }, 11, false, new[] { 3, 8 }, new[] { 0.09, 0.09, 0.34, 0.16 });
                 default:
                     throw new ArgumentOutOfRangeException("a");
             }
@@ -2229,6 +2239,364 @@ namespace DesktopCat
 
     // MARK: the pet
 
+
+    // MARK the toy ball
+
+    /// The ball the user throws and the cats chase, catch, and bat back and forth.
+    sealed class BallToy
+    {
+        public enum Phase { Resting, Flying, Dragging, Held }
+
+        const int VK_LBUTTON = 0x01;
+        /// Downward acceleration, in points per second squared.
+        const double Gravity = 1500;
+        /// How much of the vertical speed survives a bounce.
+        const double Restitution = 0.46;
+        /// How much of the sideways speed survives a bounce.
+        const double Friction = 0.72;
+        /// Air resistance, per second.
+        const double Drag = 0.10;
+        /// The fastest the ball may travel.
+        const double MaxSpeed = 2400;
+        /// Below this the ball has stopped rolling.
+        const double RestSpeed = 16;
+
+        readonly PetWindow window = new PetWindow();
+        readonly Timer timer = new Timer { Interval = 16 };
+        Bitmap surface;
+        Graphics paint;
+        byte[] pixels = new byte[0];
+
+        public Phase CurrentPhase = Phase.Resting;
+        /// Where the ball is, in screen pixels.
+        public double PosX, PosY;
+        double velX, velY;
+        double spin;
+        double scale = 1.0;
+        double lastTick = Now;
+        bool disposed;
+        bool lastLeft;
+        bool fullscreenHidden;
+
+        readonly List<Point> trail = new List<Point>();
+        readonly List<double> trailTimes = new List<double>();
+        double dragOffsetX, dragOffsetY;
+
+        /// The cat that has the ball in its mouth, if any.
+        public CatPet Holder;
+        /// Called when the ball goes flying. True when a cat threw it.
+        public Action<bool> OnThrow;
+
+        public double Radius { get { return 6.5 * scale; } }
+
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int vKey);
+
+        static double Now
+        {
+            get { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }
+        }
+
+        public BallToy()
+        {
+            timer.Tick += OnTick;
+        }
+
+        public void Start()
+        {
+            if (disposed) return;
+            SetScale(scale);
+            Place();
+            window.Show();
+            Layered.EnsureTopMost(window);
+            timer.Start();
+        }
+
+        public void Dismiss()
+        {
+            if (disposed) return;
+            disposed = true;
+            timer.Stop();
+            timer.Dispose();
+            window.Hide();
+            window.Dispose();
+            if (paint != null) { paint.Dispose(); paint = null; }
+            if (surface != null) { surface.Dispose(); surface = null; }
+        }
+
+        public void SetScale(double value)
+        {
+            scale = value;
+            int size = (int)Math.Round((Radius + 2) * 2);
+            if (surface == null || surface.Width != size)
+            {
+                if (paint != null) { paint.Dispose(); paint = null; }
+                if (surface != null) { surface.Dispose(); surface = null; }
+                surface = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                paint = Graphics.FromImage(surface);
+                paint.SmoothingMode = SmoothingMode.AntiAlias;
+            }
+            PosY = CatPet.FloorAt(PosX) - Radius;
+        }
+
+        /// Get out of the way of a fullscreen app.
+        public void SetFullscreenHidden(bool hidden)
+        {
+            if (fullscreenHidden == hidden) return;
+            fullscreenHidden = hidden;
+            if (hidden)
+            {
+                window.Hide();
+            }
+            else
+            {
+                window.Show();
+                Layered.EnsureTopMost(window);
+            }
+        }
+
+        /// Park the ball on the floor by the bowls.
+        public void Place()
+        {
+            Rectangle bounds = Screen.PrimaryScreen.Bounds;
+            PosX = bounds.Right - 165;
+            PosY = CatPet.FloorAt(PosX) - Radius;
+            velX = 0;
+            velY = 0;
+            spin = 0;
+            if (CurrentPhase != Phase.Dragging) CurrentPhase = Phase.Resting;
+            Present();
+        }
+
+        // MARK the throw
+
+        /// The area the user has to hit to grab the ball.
+        Rectangle GrabRect()
+        {
+            int r = (int)Math.Round(Radius + 10);
+            return new Rectangle((int)Math.Round(PosX) - r, (int)Math.Round(PosY) - r, r * 2, r * 2);
+        }
+
+        void Grab(Point p)
+        {
+            // The cat lets go of the ball when the user takes it.
+            if (Holder != null)
+            {
+                Holder.LetBallGo();
+                Holder = null;
+            }
+            CurrentPhase = Phase.Dragging;
+            dragOffsetX = PosX - p.X;
+            dragOffsetY = PosY - p.Y;
+            trail.Clear();
+            trailTimes.Clear();
+        }
+
+        void Release()
+        {
+            if (CurrentPhase != Phase.Dragging) return;
+            CurrentPhase = Phase.Flying;
+            PointF v = ThrowVelocity();
+            velX = v.X;
+            velY = v.Y;
+            trail.Clear();
+            trailTimes.Clear();
+            if (OnThrow != null) OnThrow(false);
+        }
+
+        /// How fast the ball was moving when it was let go.
+        PointF ThrowVelocity()
+        {
+            if (trail.Count < 2) return PointF.Empty;
+            int count = Math.Min(4, trail.Count);
+            int first = trail.Count - count;
+            int last = trail.Count - 1;
+            double dt = trailTimes[last] - trailTimes[first];
+            if (dt <= 0.008 || dt >= 0.4) return PointF.Empty;
+            double vx = (trail[last].X - trail[first].X) / dt;
+            double vy = (trail[last].Y - trail[first].Y) / dt;
+            double speed = Math.Sqrt(vx * vx + vy * vy);
+            if (speed > MaxSpeed)
+            {
+                vx = vx / speed * MaxSpeed;
+                vy = vy / speed * MaxSpeed;
+            }
+            return new PointF((float)vx, (float)vy);
+        }
+
+        // MARK catching
+
+        /// A cat gets the ball. Returns false if somebody else already has it.
+        public bool CatchBall(CatPet cat)
+        {
+            if (Holder != null || CurrentPhase == Phase.Dragging) return false;
+            Holder = cat;
+            CurrentPhase = Phase.Held;
+            velX = 0;
+            velY = 0;
+            return true;
+        }
+
+        /// The ball leaves the cat's mouth with a shove.
+        public void ReleaseBall(double vx, double vy)
+        {
+            Holder = null;
+            CurrentPhase = Phase.Flying;
+            velX = vx;
+            velY = vy;
+            if (OnThrow != null) OnThrow(true);
+        }
+
+        // MARK physics
+
+        void OnTick(object sender, EventArgs e)
+        {
+            if (disposed) return;
+            double now = Now;
+            double dt = now - lastTick;
+            lastTick = now;
+            if (dt < 0.001) dt = 0.001;
+            if (dt > 0.05) dt = 0.05;
+
+            bool left = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            if (left && !lastLeft)
+            {
+                Point p = Cursor.Position;
+                if (GrabRect().Contains(p)) Grab(p);
+            }
+            else if (!left && lastLeft && CurrentPhase == Phase.Dragging)
+            {
+                Release();
+            }
+            lastLeft = left;
+
+            if (CurrentPhase == Phase.Dragging)
+            {
+                // The ball follows the pointer. This is done from the timer
+                // rather than from the drag events, so it stays smooth.
+                Point p = Cursor.Position;
+                PosX = p.X + dragOffsetX;
+                PosY = p.Y + dragOffsetY;
+                trail.Add(p);
+                trailTimes.Add(now);
+                if (trail.Count > 24) { trail.RemoveAt(0); trailTimes.RemoveAt(0); }
+            }
+            else if (CurrentPhase == Phase.Flying)
+            {
+                Fly(dt);
+            }
+            else if (CurrentPhase == Phase.Held && Holder == null)
+            {
+                // The cat that had it is gone: drop it.
+                CurrentPhase = Phase.Flying;
+                velX = 0;
+                velY = 60;
+            }
+            Present();
+        }
+
+        void Fly(double dt)
+        {
+            velY += Gravity * dt;              // down is +y on Windows
+            velX -= velX * Drag * dt;
+            PosX += velX * dt;
+            PosY += velY * dt;
+
+            // The walls of the desktop.
+            Rectangle world = SystemInformation.VirtualScreen;
+            if (PosX < world.Left + Radius)
+            {
+                PosX = world.Left + Radius;
+                velX = -velX * Restitution;
+            }
+            else if (PosX > world.Right - Radius)
+            {
+                PosX = world.Right - Radius;
+                velX = -velX * Restitution;
+            }
+
+            // The floor of whichever display the ball is over.
+            double floorY = CatPet.FloorAt(PosX) - Radius;
+            if (PosY > floorY)
+            {
+                PosY = floorY;
+                if (Math.Abs(velY) < 70)
+                {
+                    velY = 0;
+                    velX *= 0.82;
+                    if (Math.Abs(velX) < RestSpeed)
+                    {
+                        velX = 0;
+                        CurrentPhase = Phase.Resting;
+                    }
+                }
+                else
+                {
+                    velY = -velY * Restitution;
+                    velX *= Friction;
+                }
+            }
+            spin += (velX / Math.Max(1, Radius)) * dt;
+        }
+
+        /// Keep the little window sitting on the ball.
+        void Present()
+        {
+            if (surface == null || paint == null) return;
+            paint.Clear(Color.Transparent);
+            float r = (float)Radius;
+            float cx = surface.Width / 2f;
+            float cy = surface.Height / 2f;
+            using (SolidBrush body = new SolidBrush(Color.FromArgb(255, 240, 117, 133)))
+            using (SolidBrush shine = new SolidBrush(Color.FromArgb(255, 255, 184, 194)))
+            using (Pen edge = new Pen(Color.FromArgb(255, 184, 69, 86), Math.Max(1f, r * 0.16f)))
+            {
+                paint.FillEllipse(body, cx - r, cy - r, r * 2, r * 2);
+                // A seam that turns with the spin.
+                GraphicsState state = paint.Save();
+                paint.TranslateTransform(cx, cy);
+                paint.RotateTransform((float)(spin * 180.0 / Math.PI));
+                using (Pen seam = new Pen(Color.FromArgb(255, 184, 69, 86), Math.Max(1f, r * 0.2f)))
+                {
+                    paint.DrawEllipse(seam, -r * 0.5f, -r * 1.7f, r, r * 3.4f);
+                }
+                paint.Restore(state);
+                paint.FillEllipse(shine, cx - r * 0.62f, cy + r * 0.12f, r * 0.72f, r * 0.56f);
+                paint.DrawEllipse(edge, cx - r, cy - r, r * 2, r * 2);
+            }
+            Premultiply(surface, ref pixels);
+            if (!window.IsHandleCreated) return;
+            Layered.Present(window, surface,
+                (int)Math.Round(PosX - surface.Width / 2.0),
+                (int)Math.Round(PosY - surface.Height / 2.0));
+        }
+
+        static void Premultiply(Bitmap bitmap, ref byte[] buffer)
+        {
+            var area = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+            BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int length = Math.Abs(data.Stride) * bitmap.Height;
+                if (buffer.Length != length) buffer = new byte[length];
+                Marshal.Copy(data.Scan0, buffer, 0, length);
+                for (int i = 0; i < length; i += 4)
+                {
+                    int a = buffer[i + 3];
+                    if (a == 255 || a == 0) continue;
+                    buffer[i] = (byte)(buffer[i] * a / 255);
+                    buffer[i + 1] = (byte)(buffer[i + 1] * a / 255);
+                    buffer[i + 2] = (byte)(buffer[i + 2] * a / 255);
+                }
+                Marshal.Copy(buffer, 0, data.Scan0, length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+        }
+    }
+
     sealed class CatPet
     {
         // MARK tuning
@@ -2245,6 +2613,21 @@ namespace DesktopCat
         const double PounceSpeed = 360;
         /// Further apart than this the cats can't see each other, so they only follow.
         const double GreetRange = 520;
+        // The ball game.
+        /// How close the cat has to be before it dives for the ball.
+        const double BallCatchRange = 58;
+        /// How high above the floor the ball can be and still be caught.
+        const double BallCatchHeight = 54;
+        /// How long the dive lasts.
+        const double DiveDuration = 0.68;
+        /// When the ball reaches the cat's nose during the dive.
+        const double DiveContact = 0.18;
+        /// How long the cat takes to lift the ball up into its mouth.
+        const double CarryLift = 0.35;
+        /// How long the cat holds the ball before knocking it away.
+        const double CarryHold = 0.95;
+        /// How long the paw swipe takes.
+        const double BatTime = 0.40;
         const double BiteNeck = 0.55;
         const double BiteHead = 0.85;
         const double BiteRide = 0.3;
@@ -2295,6 +2678,8 @@ namespace DesktopCat
         public ScratchingPostStation ScratchingPost;
         public CatHouseStation CatHouse;
         public NeedsMonitor NeedsMonitor;
+        /// The ball the user throws and the cats play with.
+        public BallToy Ball;
         bool autoHideFullscreen;
         bool walkOnWindows = true;
         int breakMinutes = 25;
@@ -2381,6 +2766,23 @@ namespace DesktopCat
         double heartCooldown = 0.2;
         bool hadParticles;
 
+        // MARK the ball
+        BallPlay ballPlay = BallPlay.None;
+        /// Time spent in the current stage of the ball game.
+        double ballT;
+        /// Where the ball was, and where the cat was, when the dive started.
+        double ballCatchFromX, ballCatchFromY;
+        double ballCatchFromCatX;
+        double ballCatchToX;
+        /// Where the ball was picked up from, so it can be lifted into the mouth.
+        double ballCarryFromX, ballCarryFromY;
+        /// The cat will not go after the ball again until this time.
+        double ballChaseAt;
+        /// How many times this cat has fetched the ball since the user threw it.
+        int ballCatches;
+        /// Told when the cat goes into (or out of) a fullscreen app.
+        public Action<bool> OnFullscreenChange;
+
         bool IsPerched { get { return perchLedge != null; } }
         double SpeedScale { get { return 0.55 + 0.45 * scale; } }
         double MoodPlayBias
@@ -2428,6 +2830,7 @@ namespace DesktopCat
                 if (action == Action.Sleep) return "Napping";
                 if (petting) return "Purring";
                 if (IsPerched) return "On window";
+                if (ballPlay != BallPlay.None) return "Chasing the ball";
                 if (social != Social.None) return "Playing together";
                 if (action == Action.Play || action == Action.Zoom || action == Action.Chase) return "Playful";
                 if (action == Action.Walk) return "Walking";
@@ -2612,6 +3015,7 @@ namespace DesktopCat
             if (Energy <= 28 || (Boredom <= 20 && Rng.NextDouble() >= 0.55)) return;
             pendingSleep = false;
             EndSocial();
+            EndBallPlay();
             scratchCooldown = 0;
             if (IsPerched) HopDown();
             goal = CatGoal.GoScratch;
@@ -2627,6 +3031,7 @@ namespace DesktopCat
             {
                 pendingSleep = false;
                 EndSocial();
+                EndBallPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoLitter;
@@ -2643,6 +3048,7 @@ namespace DesktopCat
                 begCooldown = 0;
                 pendingSleep = false;
                 EndSocial();
+                EndBallPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoEat;
@@ -2654,6 +3060,7 @@ namespace DesktopCat
                 begCooldown = 0;
                 pendingSleep = false;
                 EndSocial();
+                EndBallPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoDrink;
@@ -2794,6 +3201,7 @@ namespace DesktopCat
                 if (CatHouse != null && (Partner == null || !Partner.inHouse)) CatHouse.SetOccupied(false);
             }
             SaveNeeds();
+            EndBallPlay();
             disposed = true;
             Partner = null;
             OnAwayChange = null;
@@ -2834,6 +3242,7 @@ namespace DesktopCat
             biteStage = BiteStage.Off;
             biteKickAt = 0;
             goal = CatGoal.None;
+            EndBallPlay();
             pendingSleep = false;
             SaveNeeds();
             perchLedge = null;
@@ -2900,6 +3309,7 @@ namespace DesktopCat
         {
             if (isFullscreenHidden == hidden) return;
             isFullscreenHidden = hidden;
+            if (OnFullscreenChange != null) OnFullscreenChange(hidden);
             if (hidden)
             {
                 pressing = false;
@@ -3093,6 +3503,7 @@ namespace DesktopCat
         void TriggerBreakReminder(Point mouse)
         {
             EndSocial();
+            EndBallPlay();
             pendingSleep = false;
             facingLeft = mouse.X < x;
             breakNudgePlay = true;
@@ -3239,7 +3650,7 @@ namespace DesktopCat
         /// The bottom edge of the screen the cat is standing on. Displays can
         /// sit at different heights, so the floor is looked up per position
         /// rather than taken from the union.
-        static int FloorAt(double x)
+        public static int FloorAt(double x)
         {
             Screen[] screens = Screen.AllScreens;
             Screen lowest = screens
@@ -3399,6 +3810,7 @@ namespace DesktopCat
             }
             Decide(dt, mouse);
             SocialStep(dt);
+            BallStep(dt);
             StepMonitorCross(dt);
             UpdateParticles(dt);
             topMostIn -= dt;
@@ -3469,7 +3881,7 @@ namespace DesktopCat
                     Boredom = Math.Min(100, Boredom + (petting ? -2.5 : 0.55) * dt);
                     break;
             }
-            if (petting || IsPerched || social != Social.None) Boredom = Math.Max(0, Boredom - 2.2 * dt);
+            if (petting || IsPerched || social != Social.None || ballPlay != BallPlay.None) Boredom = Math.Max(0, Boredom - 2.2 * dt);
             if (petting)
             {
                 Mood = Math.Min(100, Mood + 1.6 * dt);
@@ -3979,6 +4391,7 @@ namespace DesktopCat
                     pettedFor = 0;
                     goal = CatGoal.None;
                     EndSocial();            // a stroke comes before the other cat
+                    EndBallPlay();          // ...and before the ball
                     SetAction(Action.Sit);
                 }
             }
@@ -4093,13 +4506,13 @@ namespace DesktopCat
                 case Action.Walk:
                     facingLeft = direction < 0;
                     jumpOffset = Math.Abs(Math.Sin((framePos + clipTime * clip.Fps) * Math.PI / 2.5)) * 2.5 * scale;
-                    if (goal == CatGoal.None && social == Social.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
                         Step(direction * WalkSpeed * spd * dt);
                     break;
                 case Action.Trot:
                     facingLeft = direction < 0;
                     jumpOffset = Math.Abs(Math.Sin((framePos + clipTime * clip.Fps) * Math.PI / 2.5)) * 4.0 * scale;
-                    if (goal == CatGoal.None && social == Social.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
                         Step(direction * TrotSpeed * spd * dt);
                     break;
                 case Action.Stalk:
@@ -4138,7 +4551,7 @@ namespace DesktopCat
                     break;
                 case Action.Run:
                     facingLeft = direction < 0;
-                    if (goal == CatGoal.None && social == Social.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
                         Step(direction * RunSpeed * spd * dt);
                     break;
                 case Action.Chase:
@@ -4346,6 +4759,12 @@ namespace DesktopCat
                                 Screen mScr = ScreenAt(lastMouse.X);
                                 if (mScr != null && mScr.Equals(cur)) targetOnCurrentScreen = true;
                             }
+                            else if (ballPlay == BallPlay.Chase && Ball != null)
+                            {
+                                // Don't walk off to another display while the ball is right here.
+                                Screen bScr = ScreenAt(Ball.PosX);
+                                if (bScr != null && bScr.Equals(cur)) targetOnCurrentScreen = true;
+                            }
 
                             double edgeX = goingRightSeam ? (cur.Bounds.Right - half) : (cur.Bounds.Left + half);
                             if (targetOnCurrentScreen)
@@ -4392,7 +4811,8 @@ namespace DesktopCat
             double hiWait = Math.Max(5.0, 8.0 - personality.Energy * 1.6);
             decisionIn = loWait + Rng.NextDouble() * (hiWait - loWait);
 
-            if (social != Social.None || petting || hoppingSurface || goal != CatGoal.None || crossPhase != MonitorCrossPhase.None) return;
+            if (social != Social.None || petting || hoppingSurface || goal != CatGoal.None || crossPhase != MonitorCrossPhase.None
+                || ballPlay != BallPlay.None) return;
 
             // Real autonomous naps: moving the mouse does NOT wake the cat!
             if (action == Action.Sleep)
@@ -4645,6 +5065,7 @@ namespace DesktopCat
                 return;
             }
             EndSocial();                       // the user always comes first
+            EndBallPlay();
             goal = CatGoal.None;
             pendingSleep = false;
             cooldown = 2.0;
@@ -4670,7 +5091,7 @@ namespace DesktopCat
             get
             {
                 return !IsAway && !isFullscreenHidden && !introActive && !inHouse && !IsPerched && !hoppingSurface && !pendingSleep && !petting
-                    && goal == CatGoal.None && social == Social.None
+                    && goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None
                     && action != Action.Sleep && action != Action.Chase
                     && action != Action.Pounce && action != Action.Jump
                     && action != Action.Stretch && action != Action.Roll;
@@ -5176,6 +5597,261 @@ namespace DesktopCat
             fade = 0;
         }
 
+        // MARK the ball
+
+        /// The ball went flying: go and get it. A ball the user threw always
+        /// gets picked up again, even if the cat had lost interest in it.
+        public void NotifyBallThrown(bool byCat)
+        {
+            if (IsAway || isFullscreenHidden || disposed || inHouse || petting || pendingSleep) return;
+            if (action == Action.Sleep || ballPlay != BallPlay.None) return;
+            if (byCat && clock < ballChaseAt) return;
+            goal = CatGoal.None;
+            EndSocial();
+            ballPlay = BallPlay.Chase;
+            ballT = 0;
+            ballCatches = 0;
+        }
+
+        /// The user took the ball out of the cat's mouth.
+        public void LetBallGo()
+        {
+            ballPlay = BallPlay.None;
+            ballChaseAt = clock + 1.0;
+            if (action == Action.Dive) SetAction(Action.Idle);
+            decisionIn = 1.5;
+        }
+
+        /// The cat has lost interest in the ball.
+        void EndBallPlay()
+        {
+            if (ballPlay == BallPlay.None) return;
+            ballPlay = BallPlay.None;
+            ballChaseAt = clock + 1.2;
+            if (Ball != null && ReferenceEquals(Ball.Holder, this))
+                Ball.ReleaseBall((facingLeft ? -1 : 1) * 90, -130);
+            if (action == Action.Dive) SetAction(Action.Idle);
+            decisionIn = 1.5;
+        }
+
+        /// How far in front of the cat's centre its face is, and how high off the
+        /// floor the nose is, in points at full size. Measured from the nose in the
+        /// contact frame of the paw row (row 6) of each sheet.
+        PointF BallFaceOffset
+        {
+            get { return sheet == CatSheet.Cocoa ? new PointF(55, 40) : new PointF(63, 45); }
+        }
+
+        /// Where the nose sits in a sitting frame (row 3, column 4), as a fraction
+        /// of the frame, so the ball keeps up with the head while the cat sits.
+        PointF BallMouthFraction
+        {
+            get { return sheet == CatSheet.Cocoa ? new PointF(0.586f, 0.67f) : new PointF(0.56f, 0.70f); }
+        }
+
+        /// The size of the frame on screen right now, unscaled.
+        SizeF CurrentFrameSize
+        {
+            get
+            {
+                Bitmap img = CurrentImage;
+                return img == null ? new SizeF(baseW, baseH) : new SizeF(img.Width, img.Height);
+            }
+        }
+
+        /// The cat's feet, in screen pixels.
+        double FeetY()
+        {
+            return CurrentSurfaceY - jumpOffset;
+        }
+
+        /// Where the cat's face is, in screen pixels.
+        PointF FacePoint()
+        {
+            PointF off = BallFaceOffset;
+            double dx = (facingLeft ? -off.X : off.X) * scale;
+            return new PointF((float)(x + dx), (float)(FeetY() - off.Y * scale));
+        }
+
+        /// Where the ball sits in the cat's mouth, in screen pixels.
+        PointF MouthPoint()
+        {
+            SizeF size = CurrentFrameSize;
+            PointF f = BallMouthFraction;
+            double dx = size.Width * (f.X - 0.5) * scale * (facingLeft ? -1 : 1);
+            double dy = size.Height * f.Y * scale;
+            return new PointF((float)(x + dx), (float)(FeetY() - dy));
+        }
+
+        /// Runs every frame while the cat is playing with the ball.
+        void BallStep(double dt)
+        {
+            if (ballPlay == BallPlay.None || Ball == null) return;
+            ballT += dt;
+            switch (ballPlay)
+            {
+                case BallPlay.None:
+                    break;
+                case BallPlay.Chase:
+                    if (ballT > 14) { EndBallPlay(); break; }   // the ball got away
+                    ChaseBall(dt);
+                    break;
+                case BallPlay.Dive:
+                    DiveBall();
+                    break;
+                case BallPlay.Carry:
+                    CarryBall();
+                    break;
+                case BallPlay.Bat:
+                    BatBall();
+                    break;
+            }
+        }
+
+        /// Run after the ball, and wait for it to come down.
+        void ChaseBall(double dt)
+        {
+            if (clock < ballChaseAt)
+            {
+                // Still getting its breath back after batting the ball away.
+                SetAction(Action.Sit);
+                return;
+            }
+            // The other cat has it: go over and watch.
+            if (Ball.Holder != null && !ReferenceEquals(Ball.Holder, this))
+            {
+                double odx = Ball.PosX - x;
+                direction = odx < 0 ? -1 : 1;
+                facingLeft = direction < 0;
+                if (Math.Abs(odx) > w * 1.1)
+                {
+                    SetAction(Action.Trot);
+                    Step(direction * TrotSpeed * SpeedScale * dt);
+                }
+                else
+                {
+                    SetAction(Action.Sit);
+                }
+                return;
+            }
+
+            double dx = Ball.PosX - x;
+            direction = dx < 0 ? -1 : 1;
+            facingLeft = direction < 0;
+            double dist = Math.Abs(dx);
+            double low = CatPet.FloorAt(Ball.PosX) - Ball.PosY;
+            // The cat dives for the ball when it is a lunge away, or when the ball
+            // is already under its feet (a ball in the corner is out of reach).
+            double half = w / 2.0;
+            if ((dist < BallCatchRange * scale || dist < half) && low < BallCatchHeight * scale)
+            {
+                StartBallDive();
+                return;
+            }
+            if (dist > 240)
+            {
+                SetAction(Action.Run);
+                Step(direction * RunSpeed * SpeedScale * dt);
+            }
+            else if (dist > 22)
+            {
+                SetAction(Action.Trot);
+                Step(direction * TrotSpeed * SpeedScale * dt);
+            }
+            else
+            {
+                // Right underneath it: wait for it to come down.
+                SetAction(Action.Sit);
+            }
+        }
+
+        /// Dive for the ball and land on it.
+        void StartBallDive()
+        {
+            if (!Ball.CatchBall(this)) return;
+            ballCatches += 1;
+            ballPlay = BallPlay.Dive;
+            ballT = 0;
+            ballCatchFromX = Ball.PosX;
+            ballCatchFromY = Ball.PosY;
+            ballCatchFromCatX = x;
+            // Slide forward so that the cat's face lands exactly on the ball. The
+            // cat never slides backwards: it dives onto a ball it is standing on.
+            double target = Ball.PosX - (FacePoint().X - x);
+            ballCatchToX = direction > 0 ? Math.Max(target, x) : Math.Min(target, x);
+            SetAction(Action.Dive);
+        }
+
+        /// The dive itself: the cat slides onto the ball and the ball drops
+        /// into its face.
+        void DiveBall()
+        {
+            double t = Math.Min(1, ballT / DiveDuration);
+            double e = Smooth(t);
+            x = Math.Min(Math.Max(ballCatchFromCatX + (ballCatchToX - ballCatchFromCatX) * e, lo), hi);
+            PointF face = FacePoint();
+            double ce = Smooth(Math.Min(1, ballT / DiveContact));
+            Ball.PosX = ballCatchFromX + (face.X - ballCatchFromX) * ce;
+            Ball.PosY = ballCatchFromY + (face.Y - ballCatchFromY) * ce;
+            if (t >= 1)
+            {
+                ballPlay = BallPlay.Carry;
+                ballT = 0;
+                ballCarryFromX = face.X;
+                ballCarryFromY = face.Y;
+                SetAction(Action.Sit);
+            }
+        }
+
+        /// The cat holds the ball in its mouth.
+        void CarryBall()
+        {
+            PointF mouth = MouthPoint();
+            if (ballT < CarryLift)
+            {
+                // Picking the ball up off the floor and lifting it.
+                double e = Smooth(ballT / CarryLift);
+                Ball.PosX = ballCarryFromX + (mouth.X - ballCarryFromX) * e;
+                Ball.PosY = ballCarryFromY + (mouth.Y - ballCarryFromY) * e;
+            }
+            else
+            {
+                Ball.PosX = mouth.X;
+                Ball.PosY = mouth.Y;
+            }
+            if (ballT >= CarryHold)
+            {
+                ballPlay = BallPlay.Bat;
+                ballT = 0;
+                SetAction(Action.Play);
+            }
+        }
+
+        /// The cat knocks the ball away again.
+        void BatBall()
+        {
+            PointF mouth = MouthPoint();
+            Ball.PosX = mouth.X;
+            Ball.PosY = mouth.Y;
+            if (ballT >= BatTime)
+            {
+                Ball.ReleaseBall((facingLeft ? -1 : 1) * 330 * scale, -290 * scale);
+                ballChaseAt = clock + 1.4;
+                decisionIn = 1.5;
+                // The cat goes after it again, unless it has had enough.
+                if (ballCatches >= 3)
+                {
+                    ballPlay = BallPlay.None;
+                    ballChaseAt = clock + 45;
+                }
+                else
+                {
+                    ballPlay = BallPlay.Chase;
+                    ballT = 0;
+                }
+            }
+        }
+
         // MARK placement
 
         void Place(bool force)
@@ -5519,6 +6195,7 @@ namespace DesktopCat
         readonly ScratchingPostStation scratchingPost = new ScratchingPostStation();
         readonly CatHouseStation catHouse = new CatHouseStation();
         readonly NeedsMonitor needsMonitor = new NeedsMonitor();
+        readonly BallToy ball = new BallToy();
         CatHouse introHouse;
         readonly ToolStripMenuItem petStatusItem;
         readonly ToolStripMenuItem bowlStatusItem;
@@ -5693,6 +6370,10 @@ namespace DesktopCat
             };
             needsMonitor.Start();
 
+            ball.SetScale(scale);
+            ball.OnThrow = (byCat) => { foreach (CatPet p in pets) p.NotifyBallThrown(byCat); };
+            ball.Start();
+
             SetCats(choice, true);
         }
 
@@ -5753,6 +6434,7 @@ namespace DesktopCat
         {
             scale = SizeScales[index];
             WriteValue("size.txt", scale.ToString(CultureInfo.InvariantCulture));
+            ball.SetScale(scale);
             bowls.SetScale(scale);
             litterBox.SetScale(scale);
             scratchingPost.SetScale(scale);
@@ -5807,6 +6489,8 @@ namespace DesktopCat
                 pet.ScratchingPost = scratchingPost;
                 pet.CatHouse = catHouse;
                 pet.NeedsMonitor = needsMonitor;
+                pet.Ball = ball;
+                pet.OnFullscreenChange = (hidden) => ball.SetFullscreenHidden(hidden);
                 pet.SetScale(scale);
                 pet.WalkOnWindows = walkOnWindows;
                 pet.AutoHideFullscreen = autoHideFullscreen;
@@ -5891,6 +6575,7 @@ namespace DesktopCat
         {
             if (introHouse != null) { introHouse.Dismiss(); introHouse = null; }
             foreach (CatPet p in pets) p.Dismiss();
+            ball.Dismiss();
             bowls.Dismiss();
             litterBox.Dismiss();
             scratchingPost.Dismiss();

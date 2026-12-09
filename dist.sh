@@ -20,7 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Frames"
 for arch in arm64 x86_64; do
     swiftc -O -whole-module-optimization \
         -target "$arch-apple-macosx13.0" \
-        "$SRC/main.swift" "$SRC/CatPet.swift" \
+        "$SRC/main.swift" "$SRC/CatPet.swift" "$SRC/BallToy.swift" \
         -o "$STAGE/DesktopCat-$arch" \
         -framework AppKit
 done

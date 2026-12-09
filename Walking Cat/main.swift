@@ -5,6 +5,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pets: [CatPet] = []
+    private let ball = BallToy()
     private let bowls = BowlStation()
     private let litterBox = LitterBoxStation()
     private let scratchingPost = ScratchingPostStation()
@@ -226,12 +227,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         needsMonitor.start()
 
+        ball.setScale(scale)
+        ball.onThrow = { [weak self] byCat in
+            self?.pets.forEach { $0.notifyBallThrown(byCat: byCat) }
+        }
+        ball.start()
+
         setCats(choice, withHouseIntro: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         introHouse?.dismiss()
         pets.forEach { $0.saveNeeds() }
+        ball.dismiss()
         bowls.dismiss()
         litterBox.dismiss()
         scratchingPost.dismiss()
@@ -319,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard sizes.indices.contains(sender.tag) else { return }
         scale = sizes[sender.tag].scale
         UserDefaults.standard.set(Double(scale), forKey: "catScale")
+        ball.setScale(scale)
         bowls.setScale(scale)
         litterBox.setScale(scale)
         scratchingPost.setScale(scale)
@@ -367,11 +376,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pet.scratchingPost = scratchingPost
             pet.catHouse = catHouse
             pet.needsMonitor = needsMonitor
+            pet.ball = ball
             pet.setScale(scale)
             pet.autoHideFullscreen = autoHideFullscreen
             pet.walkOnWindows = walkOnWindows
             pet.breakMinutes = breakMinutes
             pet.isBreakGuide = (i == 0)
+            pet.onFullscreenChange = { [weak self] hidden in
+                self?.ball.setFullscreenHidden(hidden)
+            }
             pet.onAwayChange = { [weak self] in self?.refreshMenu() }
             pets.append(pet)
             if let hx = houseX {
