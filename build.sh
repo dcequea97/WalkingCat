@@ -9,8 +9,9 @@ SRC="Walking Cat"
 APP="build/DesktopCat.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Frames"
 
+ARCH="$(uname -m)"
 swiftc -O -whole-module-optimization \
-    -target arm64-apple-macosx13.0 \
+    -target "${ARCH}-apple-macosx13.0" \
     "$SRC/main.swift" "$SRC/CatPet.swift" \
     -o "$APP/Contents/MacOS/DesktopCat" \
     -framework AppKit

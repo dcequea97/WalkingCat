@@ -14,38 +14,94 @@ struct Clip {
     let loops: Bool
     /// Columns played once before `cols`: the sit-down, the crouch before a leap.
     var intro: [Int] = []
+    /// How long each frame is held, in play order. Empty means every frame
+    /// lasts 1/fps; a bite holds its contact frame longer than its lift.
+    var holds: [Double] = []
 }
 
 enum Action {
-    case idle, walk, run, chase, sit, sleep, play, pounce, jump, stretch
+    case idle, walk, run, chase, sit, lounge, sleep, play, pounce, jump, stretch
     case trot, stalk, zoom, roll
+    case crouch, mount, bite, pinned, kicked
+    case eat, drink, dig
 
-    var clip: Clip {
+    func clip(for sheet: CatSheet) -> Clip {
         switch self {
         // Idle, sit, sleep and paw play back and forth, so the loop never
         // snaps from the last frame to the first. Walk and run are real cycles,
         // so reversing them would look like moonwalking.
-        case .idle:    return Clip(row: 0, cols: [0, 1, 2, 3, 4, 5, 4, 3, 2, 1], fps: 2.4, loops: true)
-        case .walk:    return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 9, loops: true)
-        case .run:     return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 14, loops: true)
-        case .chase:   return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 14, loops: true)
-        case .sit:     return Clip(row: 3, cols: [1, 2, 3, 4, 5, 4, 3, 2], fps: 2.4, loops: true, intro: [0])
-        case .sleep:   return Clip(row: 4, cols: [0, 1, 2, 3, 4, 5, 4, 3, 2, 1], fps: 1.6, loops: true)
+        case .idle:
+            return Clip(row: 0, cols: [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 10, 4, 9, 3, 8, 2, 7, 1, 6], fps: 4.8, loops: true)
+        case .walk:
+            if sheet == .cocoa {
+                return Clip(row: 1, cols: [0, 1, 2, 3, 4], fps: 6.5, loops: true)
+            }
+            return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 7.2, loops: true)
+        case .run:
+            return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 15.5, loops: true)
+        case .chase:
+            return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 15.5, loops: true)
+        case .sit:
+            // Both sheets use optical-flow in-betweens on the sitting poses (c2-c5) for silky looping.
+            if sheet == .mango {
+                return Clip(row: 3, cols: [2, 6, 3, 7, 4, 8, 5, 8, 4, 7, 3, 6], fps: 4.8, loops: true, intro: [1])
+            }
+            return Clip(row: 3, cols: [2, 7, 3, 8, 4, 9, 5, 9, 4, 8, 3, 7], fps: 4.8, loops: true, intro: [0, 1])
+        case .lounge:
+            // Awake cat-loaf resting pose on the floor (eyes open, no Zzz).
+            return Clip(row: 5, cols: [0], fps: 1.0, loops: true)
+        case .sleep:
+            // Skip c5 (which has static pixel "zzz") since live floating Zzz particles are drawn.
+            return Clip(row: 4, cols: [0, 6, 1, 7, 2, 8, 3, 9, 4, 9, 3, 8, 2, 7, 1, 6], fps: 3.0, loops: true)
         // The paw row also holds a lunge (columns 3-5): the pounce.
-        case .play:    return Clip(row: 6, cols: [0, 1, 2, 1], fps: 5, loops: true)
-        case .pounce:  return Clip(row: 6, cols: [3, 4, 5, 5], fps: 8, loops: false)
-        case .jump:    return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 9, loops: false, intro: [0])
-        // Column 3 of the stretch row is the cat mirrored by mistake on the
-        // sheet, so the stretch skips it and eases back out again.
-        case .stretch: return Clip(row: 7, cols: [0, 1, 2, 4, 5, 4, 2, 1], fps: 3.5, loops: false)
+        case .play:
+            return Clip(row: 6, cols: [0, 6, 1, 7, 2, 7, 1, 6], fps: 9.5, loops: true)
+        case .pounce:
+            return Clip(row: 6, cols: [3, 8, 4, 5, 5], fps: 11.0, loops: false)
+        case .jump:
+            return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 9.5, loops: false, intro: [0])
+        case .stretch:
+            if sheet == .mango {
+                return Clip(row: 7, cols: [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 10, 4, 9, 3, 8, 2, 7, 1, 6], fps: 8.0, loops: false)
+            }
+            // Column 3 of Cocoa's stretch row is mirrored on the sheet, so skip it.
+            return Clip(row: 7, cols: [0, 6, 1, 7, 2, 8, 4, 9, 5, 9, 4, 8, 2, 7, 1, 6], fps: 7.2, loops: false)
         // The walk cycle played faster, for a brisk trot.
-        case .trot:    return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 13, loops: true)
+        case .trot:
+            if sheet == .cocoa {
+                return Clip(row: 1, cols: [0, 1, 2, 3, 4], fps: 10.5, loops: true)
+            }
+            return Clip(row: 1, cols: [0, 1, 2, 3, 4, 5], fps: 11.5, loops: true)
         // The two crouch frames of the leap row, crept along: the stalk.
-        case .stalk:   return Clip(row: 5, cols: [5, 0], fps: 1.6, loops: true)
+        case .stalk:
+            return Clip(row: 5, cols: [5, 0], fps: 2.2, loops: true)
         // Zoomies: the run cycle at full tilt, with a bounce added in `move`.
-        case .zoom:    return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 20, loops: true)
+        case .zoom:
+            return Clip(row: 2, cols: [0, 1, 2, 3, 4, 5], fps: 19.0, loops: true)
         // The leap, played in the air while the view turns the cat right over.
-        case .roll:    return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 7, loops: true)
+        case .roll:
+            return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 7.5, loops: true)
+        // The mount-and-bite. The biter coils low, leaps onto the other cat
+        // and chomps at its neck; the other cat lies down and kicks.
+        case .crouch:
+            return Clip(row: 5, cols: [5, 0], fps: 1.6, loops: true)
+        case .mount:
+            return Clip(row: 5, cols: [1, 2, 3, 4, 5], fps: 9, loops: false)
+        // The teeth going down onto the neck, then coming back up. The contact
+        // frame is held longer than the lift, so the bite reads as a bite.
+        case .bite:
+            return Clip(row: 6, cols: [4, 3], fps: 7, loops: true, holds: [0.19, 0.1])
+        case .pinned:
+            return Clip(row: 4, cols: [0], fps: 1, loops: true)
+        case .kicked:
+            return Clip(row: 5, cols: [0], fps: 1, loops: true)
+        // Expressive eating, drinking, and litter-box digging cycles.
+        case .eat:
+            return Clip(row: 6, cols: [4, 3, 5, 3], fps: 6, loops: true, holds: [0.20, 0.14, 0.22, 0.14])
+        case .drink:
+            return Clip(row: 6, cols: [4, 3], fps: 7, loops: true, holds: [0.15, 0.15])
+        case .dig:
+            return Clip(row: 6, cols: [0, 6, 1, 7, 2, 7, 1, 6], fps: 13.0, loops: true)
         }
     }
 }
@@ -62,12 +118,64 @@ enum Social {
     case cuddle    // curl up together for a nap
     case parade    // trot along side by side
     case mirror    // the same moves at the same moment, like a little routine
+    case bite      // climb on top of the other cat and bite its neck
+}
+
+/// The stages of a mount-and-bite, in order.
+enum BiteStage {
+    case off       // not biting anybody
+    case stalk     // walking up to the other cat
+    case crouch    // the wind-up before the leap
+    case mount     // leaping onto the other cat's back
+    case chomp     // biting its neck
+    case leave     // hopping off again
+}
+
+// MARK: - Personality & visual reactions
+
+/// Simple per-cat personality profile (each trait in 0...1).
+struct CatPersonality {
+    let energy: Double
+    let curiosity: Double
+    let affection: Double
+    let laziness: Double
+}
+
+enum ParticleKind {
+    case zzz
+    case heart
+    case breakHint
+    case needFood
+    case needWater
+    case needLitter
+    case crumb
+    case splash
+    case sand
+}
+
+struct Particle {
+    let kind: ParticleKind
+    var x: CGFloat           // view-space x
+    var y: CGFloat           // view-space y (bottom-up)
+    var driftPhase: CGFloat
+    var age: TimeInterval
+    let lifetime: TimeInterval
+    let size: CGFloat
+    let label: String
+}
+
+/// Top edge of an active desktop window the cat can hop onto.
+struct WindowLedge {
+    let id: UInt32
+    let minX: CGFloat
+    let maxX: CGFloat
+    let topY: CGFloat
 }
 
 // MARK: - Drawing
 
-/// Draws the current frame (cross-faded from the previous one) and mirrors it
-/// horizontally when the cat faces left.
+/// Draws the current frame (cross-faded from the previous one), mirrors it
+/// horizontally when the cat faces left, and paints lightweight reaction particles.
 final class PetView: NSView {
     var current: CGImage?
     var previous: CGImage?
@@ -75,8 +183,11 @@ final class PetView: NSView {
     var facingLeft = false
     /// Size multiplier chosen from the menu.
     var scale: CGFloat = 1
+    /// Scaled height of the cat body (excluding top headroom reserved for particles).
+    var catHeight: CGFloat = 10
     /// Turn of the whole cat, in radians: the barrel roll.
     var rotation: CGFloat = 0
+    var particles: [Particle] = []
 
     override var isOpaque: Bool { false }
 
@@ -87,9 +198,10 @@ final class PetView: NSView {
             ctx.saveGState()
             ctx.setAlpha(alpha)
             if rotation != 0 {
-                ctx.translateBy(x: bounds.midX, y: bounds.midY)
+                let pivotY = catHeight / 2
+                ctx.translateBy(x: bounds.midX, y: pivotY)
                 ctx.rotate(by: rotation)
-                ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
+                ctx.translateBy(x: -bounds.midX, y: -pivotY)
             }
             if facingLeft {
                 ctx.translateBy(x: bounds.width, y: 0)
@@ -101,14 +213,156 @@ final class PetView: NSView {
             ctx.draw(image, in: CGRect(x: (bounds.width - w) / 2, y: 0, width: w, height: h))
             ctx.restoreGState()
         }
-        if fade < 1 { paint(previous, 1 - fade) }
+        if fade < 1 {
+            // Keep combined sourceOver opacity solid during action transitions (avoids the 75% midpoint dip).
+            let prevAlpha = min(1, (1 - fade) * 1.65)
+            paint(previous, prevAlpha)
+        }
         paint(current, fade)
+        drawParticles(in: ctx)
+    }
+
+    private func drawParticles(in ctx: CGContext) {
+        for p in particles {
+            let t = CGFloat(min(1, max(0, p.age / p.lifetime)))
+            let alpha: CGFloat
+            if t < 0.15 {
+                alpha = t / 0.15
+            } else if t > 0.65 {
+                alpha = (1 - t) / 0.35
+            } else {
+                alpha = 1
+            }
+            guard alpha > 0.01 else { continue }
+
+            ctx.saveGState()
+            ctx.setAlpha(alpha)
+            switch p.kind {
+            case .heart:
+                let s = p.size * (0.8 + 0.35 * sin(t * .pi))
+                drawHeart(in: ctx, center: CGPoint(x: p.x, y: p.y), size: s)
+            case .crumb:
+                let r = max(2, p.size * (1.0 - 0.35 * t))
+                ctx.setFillColor(NSColor(srgbRed: 0.78, green: 0.48, blue: 0.22, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: p.x - r / 2, y: p.y - r / 2, width: r, height: r))
+            case .splash:
+                let r = max(2, p.size * (1.0 - 0.35 * t))
+                ctx.setFillColor(NSColor(srgbRed: 0.40, green: 0.82, blue: 1.0, alpha: 1).cgColor)
+                ctx.fillEllipse(in: CGRect(x: p.x - r / 2, y: p.y - r / 2, width: r, height: r))
+            case .sand:
+                let r = max(2, p.size * (1.0 - 0.35 * t))
+                ctx.setFillColor(NSColor(srgbRed: 0.90, green: 0.81, blue: 0.63, alpha: 1).cgColor)
+                ctx.fill(CGRect(x: p.x - r / 2, y: p.y - r / 2, width: r, height: r))
+            case .zzz:
+                let fontSize = max(9, p.size * (0.85 + 0.3 * t))
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+                    .foregroundColor: NSColor(srgbRed: 0.78, green: 0.86, blue: 1.0, alpha: 1),
+                    .strokeColor: NSColor(srgbRed: 0.14, green: 0.18, blue: 0.32, alpha: 0.9),
+                    .strokeWidth: -3.5
+                ]
+                let str = NSAttributedString(string: p.label, attributes: attrs)
+                let sz = str.size()
+                str.draw(at: NSPoint(x: p.x - sz.width / 2, y: p.y - sz.height / 2))
+            case .breakHint, .needFood, .needWater, .needLitter:
+                let fontSize = max(10, p.size)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold),
+                    .foregroundColor: NSColor.white
+                ]
+                let str = NSAttributedString(string: p.label, attributes: attrs)
+                let sz = str.size()
+                let padX: CGFloat = 8, padY: CGFloat = 4
+                let pillW = sz.width + padX * 2 + 10
+                let pillH = sz.height + padY * 2
+                let rect = CGRect(x: min(max(p.x - pillW / 2, 2), max(2, bounds.width - pillW - 2)),
+                                  y: min(p.y - pillH / 2, max(2, bounds.height - pillH - 2)),
+                                  width: pillW, height: pillH)
+                let path = CGPath(roundedRect: rect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
+                ctx.setFillColor(NSColor(srgbRed: 0.13, green: 0.14, blue: 0.18, alpha: 0.90).cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+
+                let borderColor: NSColor
+                switch p.kind {
+                case .needFood:   borderColor = NSColor(srgbRed: 1.0, green: 0.62, blue: 0.34, alpha: 0.95)
+                case .needWater:  borderColor = NSColor(srgbRed: 0.36, green: 0.78, blue: 1.0, alpha: 0.95)
+                case .needLitter: borderColor = NSColor(srgbRed: 0.45, green: 0.88, blue: 0.72, alpha: 0.95)
+                default:          borderColor = NSColor(srgbRed: 1.0, green: 0.82, blue: 0.48, alpha: 0.90)
+                }
+                ctx.setStrokeColor(borderColor.cgColor)
+                ctx.setLineWidth(1.25)
+                ctx.addPath(path)
+                ctx.strokePath()
+
+                let ic = CGPoint(x: rect.minX + 10, y: rect.midY)
+                switch p.kind {
+                case .needFood:
+                    // Tiny mini bowl icon
+                    ctx.setFillColor(borderColor.cgColor)
+                    ctx.fill(CGRect(x: ic.x - 4, y: ic.y - 3, width: 8, height: 3.5))
+                    ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.76, blue: 0.44, alpha: 1).cgColor)
+                    ctx.fillEllipse(in: CGRect(x: ic.x - 3, y: ic.y - 0.5, width: 6, height: 3.5))
+                case .needWater:
+                    // Tiny water droplet icon
+                    let drop = CGMutablePath()
+                    drop.move(to: CGPoint(x: ic.x, y: ic.y + 4.2))
+                    drop.addQuadCurve(to: CGPoint(x: ic.x - 3.2, y: ic.y - 1.2), control: CGPoint(x: ic.x - 3.4, y: ic.y + 1.0))
+                    drop.addArc(center: CGPoint(x: ic.x, y: ic.y - 1.2), radius: 3.2, startAngle: .pi, endAngle: 0, clockwise: false)
+                    drop.addQuadCurve(to: CGPoint(x: ic.x, y: ic.y + 4.2), control: CGPoint(x: ic.x + 3.4, y: ic.y + 1.0))
+                    drop.closeSubpath()
+                    ctx.setFillColor(borderColor.cgColor)
+                    ctx.addPath(drop)
+                    ctx.fillPath()
+                case .needLitter:
+                    // Tiny litter tray + sand icon
+                    ctx.setFillColor(borderColor.cgColor)
+                    ctx.fill(CGRect(x: ic.x - 4.2, y: ic.y - 3.2, width: 8.4, height: 4.5))
+                    ctx.setFillColor(NSColor(srgbRed: 0.93, green: 0.86, blue: 0.68, alpha: 1).cgColor)
+                    ctx.fill(CGRect(x: ic.x - 3.2, y: ic.y - 0.2, width: 6.4, height: 2.4))
+                default:
+                    let dotR: CGFloat = 3
+                    ctx.setFillColor(NSColor(srgbRed: 1.0, green: 0.76, blue: 0.32, alpha: 1).cgColor)
+                    ctx.fillEllipse(in: CGRect(x: ic.x - dotR, y: ic.y - dotR, width: dotR * 2, height: dotR * 2))
+                }
+                str.draw(at: NSPoint(x: rect.minX + 18, y: rect.midY - sz.height / 2))
+            }
+            ctx.restoreGState()
+        }
+    }
+
+    private func drawHeart(in ctx: CGContext, center c: CGPoint, size s: CGFloat) {
+        let path = CGMutablePath()
+        let bottom = CGPoint(x: c.x, y: c.y - s * 0.45)
+        let topMid = CGPoint(x: c.x, y: c.y + s * 0.20)
+        path.move(to: bottom)
+        path.addCurve(to: CGPoint(x: c.x - s * 0.55, y: c.y + s * 0.18),
+                      control1: CGPoint(x: c.x - s * 0.50, y: c.y - s * 0.15),
+                      control2: CGPoint(x: c.x - s * 0.58, y: c.y - s * 0.02))
+        path.addCurve(to: topMid,
+                      control1: CGPoint(x: c.x - s * 0.52, y: c.y + s * 0.52),
+                      control2: CGPoint(x: c.x - s * 0.08, y: c.y + s * 0.52))
+        path.addCurve(to: CGPoint(x: c.x + s * 0.55, y: c.y + s * 0.18),
+                      control1: CGPoint(x: c.x + s * 0.08, y: c.y + s * 0.52),
+                      control2: CGPoint(x: c.x + s * 0.52, y: c.y + s * 0.52))
+        path.addCurve(to: bottom,
+                      control1: CGPoint(x: c.x + s * 0.58, y: c.y - s * 0.02),
+                      control2: CGPoint(x: c.x + s * 0.50, y: c.y - s * 0.15))
+        path.closeSubpath()
+
+        ctx.setFillColor(NSColor(srgbRed: 1.0, green: 0.36, blue: 0.55, alpha: 1).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.setStrokeColor(NSColor(srgbRed: 0.55, green: 0.12, blue: 0.25, alpha: 0.75).cgColor)
+        ctx.setLineWidth(1)
+        ctx.addPath(path)
+        ctx.strokePath()
     }
 }
 
 // MARK: - Which cat
 
-/// The two cats, each with its own sheet of frames.
+/// The two cats, each with its own sheet of frames and personality profile.
 enum CatSheet: String, CaseIterable {
     case cocoa = "a"      // brown and white coat, blue eyes
     case mango = "b"      // cream coat with orange markings, green eyes
@@ -116,6 +370,16 @@ enum CatSheet: String, CaseIterable {
     var title: String { self == .cocoa ? "Cocoa" : "Mango" }
     /// Frame file names are prefixed so both sets can share one folder.
     var prefix: String { rawValue + "_" }
+
+    /// Individual temperament: Cocoa is playful and curious; Mango is chill, affectionate and sleepy.
+    var personality: CatPersonality {
+        switch self {
+        case .cocoa:
+            return CatPersonality(energy: 0.78, curiosity: 0.72, affection: 0.65, laziness: 0.30)
+        case .mango:
+            return CatPersonality(energy: 0.38, curiosity: 0.45, affection: 0.85, laziness: 0.76)
+        }
+    }
 }
 
 /// How many cats live on the screen.
@@ -150,44 +414,1438 @@ enum CatChoice: Int, CaseIterable {
     }
 }
 
+// MARK: - Food & Water Bowls
+
+/// Pixel-art food and water bowls sitting in the bottom-right corner of the primary display.
+/// Click directly on either bowl (or use the menu) to refill it.
+final class BowlView: NSView {
+    var scale: CGFloat = 1
+    var foodLevel: Double = 1.0
+    var waterLevel: Double = 1.0
+    var foodFlash: CGFloat = 0
+    var waterFlash: CGFloat = 0
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let px = max(2, round(3.0 * scale))
+        let bowlW = px * 16
+        let gap = px * 4
+        let baseY: CGFloat = 0
+
+        drawBowl(ctx: ctx, x: px * 2, y: baseY, px: px, isFood: true, level: foodLevel, flash: foodFlash)
+        drawBowl(ctx: ctx, x: px * 2 + bowlW + gap, y: baseY, px: px, isFood: false, level: waterLevel, flash: waterFlash)
+    }
+
+    private func drawBowl(ctx: CGContext, x: CGFloat, y: CGFloat, px: CGFloat, isFood: Bool, level: Double, flash: CGFloat) {
+        func rect(_ gx: Int, _ gy: Int, _ gw: Int, _ gh: Int, _ color: NSColor) {
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: x + CGFloat(gx) * px, y: y + CGFloat(gy) * px, width: CGFloat(gw) * px, height: CGFloat(gh) * px))
+        }
+
+        let outline = NSColor(srgbRed: 0.14, green: 0.11, blue: 0.11, alpha: 1)
+        let bodyMain = isFood
+            ? NSColor(srgbRed: 0.84, green: 0.42, blue: 0.26, alpha: 1)
+            : NSColor(srgbRed: 0.30, green: 0.58, blue: 0.83, alpha: 1)
+        let bodyDark = isFood
+            ? NSColor(srgbRed: 0.64, green: 0.27, blue: 0.15, alpha: 1)
+            : NSColor(srgbRed: 0.19, green: 0.41, blue: 0.65, alpha: 1)
+        let bodyLight = isFood
+            ? NSColor(srgbRed: 0.95, green: 0.59, blue: 0.42, alpha: 1)
+            : NSColor(srgbRed: 0.53, green: 0.78, blue: 0.96, alpha: 1)
+        let interior = isFood
+            ? NSColor(srgbRed: 0.27, green: 0.20, blue: 0.19, alpha: 1)
+            : NSColor(srgbRed: 0.19, green: 0.26, blue: 0.34, alpha: 1)
+
+        // Bowl base outline & trapezoidal pixel silhouette (16x7 px grid)
+        rect(1, 0, 14, 1, outline)
+        rect(0, 1, 16, 4, outline)
+        rect(1, 5, 14, 2, outline)
+
+        // Ceramic body
+        rect(1, 1, 14, 4, bodyMain)
+        rect(1, 1, 14, 1, bodyDark)
+        rect(12, 1, 3, 4, bodyDark)
+        rect(2, 3, 3, 1, bodyLight)
+
+        // Inner cavity at top rim
+        rect(2, 5, 12, 1, interior)
+
+        // Contents based on level (0...1)
+        if isFood {
+            let kibble = NSColor(srgbRed: 0.52, green: 0.31, blue: 0.17, alpha: 1)
+            let kibbleHi = NSColor(srgbRed: 0.68, green: 0.43, blue: 0.25, alpha: 1)
+            if level > 0.04 {
+                rect(3, 5, 10, 1, kibble)
+                rect(4, 5, 2, 1, kibbleHi)
+                rect(9, 5, 2, 1, kibbleHi)
+            }
+            if level > 0.35 {
+                rect(3, 6, 10, 1, outline)
+                rect(4, 6, 8, 1, kibble)
+                rect(5, 6, 3, 1, kibbleHi)
+            }
+            if level > 0.70 {
+                rect(5, 7, 6, 1, outline)
+                rect(6, 7, 4, 1, kibbleHi)
+            }
+        } else {
+            let water = NSColor(srgbRed: 0.36, green: 0.77, blue: 0.97, alpha: 1)
+            let shimmer = NSColor(srgbRed: 0.80, green: 0.95, blue: 1.0, alpha: 1)
+            if level > 0.04 {
+                let wWidth = level > 0.55 ? 12 : (level > 0.25 ? 10 : 6)
+                let start = 2 + (12 - wWidth) / 2
+                rect(start, 5, wWidth, 1, water)
+                if level > 0.30 {
+                    rect(start + 1, 5, min(3, wWidth - 2), 1, shimmer)
+                }
+            }
+            if level > 0.65 {
+                rect(3, 6, 10, 1, water)
+                rect(5, 6, 3, 1, shimmer)
+            }
+        }
+
+        // Brief bright sparkle when just refilled
+        if flash > 0.05 {
+            ctx.saveGState()
+            ctx.setAlpha(flash)
+            let spColor = isFood
+                ? NSColor(srgbRed: 1.0, green: 0.86, blue: 0.45, alpha: 1)
+                : NSColor(srgbRed: 0.72, green: 0.95, blue: 1.0, alpha: 1)
+            rect(7, 9, 2, 1, spColor)
+            rect(8, 8, 1, 3, spColor)
+            rect(3, 8, 1, 1, spColor)
+            rect(12, 8, 1, 1, spColor)
+            ctx.restoreGState()
+        }
+    }
+}
+
+final class BowlStation: NSObject {
+    private let window: NSPanel
+    private let view = BowlView()
+    private var monitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var flashTimer: Timer?
+
+    private(set) var foodLevel: Double = 1.0
+    private(set) var waterLevel: Double = 1.0
+    private(set) var isVisible = true
+    private var fullscreenHidden = false
+    private var scale: CGFloat = 1.0
+
+    var foodRect = CGRect.zero
+    var waterRect = CGRect.zero
+    var onRefill: ((Bool, Bool) -> Void)?
+    var onChange: (() -> Void)?
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: 40),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        // One level below the cat (statusWindow + 1) so cats stand naturally in front.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "bowlFoodLevel") != nil {
+            foodLevel = min(1, max(0, defaults.double(forKey: "bowlFoodLevel")))
+        }
+        if defaults.object(forKey: "bowlWaterLevel") != nil {
+            waterLevel = min(1, max(0, defaults.double(forKey: "bowlWaterLevel")))
+        }
+        if defaults.object(forKey: "showBowls") != nil {
+            isVisible = defaults.bool(forKey: "showBowls")
+        }
+        syncView()
+    }
+
+    func start() {
+        place()
+        if isVisible && !fullscreenHidden { window.orderFrontRegardless() }
+
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            let p = NSEvent.mouseLocation
+            if self.foodRect.insetBy(dx: -8, dy: -8).contains(p) {
+                self.refill(food: true, water: false)
+            } else if self.waterRect.insetBy(dx: -8, dy: -8).contains(p) {
+                self.refill(food: false, water: true)
+            }
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+    }
+
+    func dismiss() {
+        flashTimer?.invalidate()
+        flashTimer = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        window.orderOut(nil)
+    }
+
+    func setScale(_ s: CGFloat) {
+        scale = s
+        view.scale = s
+        place()
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showBowls")
+        if visible && !fullscreenHidden {
+            place()
+            window.orderFrontRegardless()
+        } else {
+            window.orderOut(nil)
+        }
+        onChange?()
+    }
+
+    func setFullscreenHidden(_ hidden: Bool) {
+        guard fullscreenHidden != hidden else { return }
+        fullscreenHidden = hidden
+        if hidden {
+            window.orderOut(nil)
+        } else if isVisible {
+            place()
+            window.orderFrontRegardless()
+        }
+    }
+
+    func refill(food: Bool, water: Bool) {
+        if food {
+            foodLevel = 1.0
+            view.foodFlash = 1.0
+        }
+        if water {
+            waterLevel = 1.0
+            view.waterFlash = 1.0
+        }
+        persist()
+        syncView()
+        startFlashDecay()
+        onRefill?(food, water)
+        onChange?()
+    }
+
+    @discardableResult
+    func consumeFood(_ amount: Double = 0.25) -> Bool {
+        guard foodLevel > 0.04 else { return false }
+        foodLevel = max(0, foodLevel - amount)
+        persist()
+        syncView()
+        onChange?()
+        return true
+    }
+
+    @discardableResult
+    func consumeWater(_ amount: Double = 0.20) -> Bool {
+        guard waterLevel > 0.04 else { return false }
+        waterLevel = max(0, waterLevel - amount)
+        persist()
+        syncView()
+        onChange?()
+        return true
+    }
+
+    var foodEatX: CGFloat { foodRect.minX - 24 * scale }
+    var waterDrinkX: CGFloat { waterRect.minX - 24 * scale }
+
+    private func persist() {
+        UserDefaults.standard.set(foodLevel, forKey: "bowlFoodLevel")
+        UserDefaults.standard.set(waterLevel, forKey: "bowlWaterLevel")
+    }
+
+    private func syncView() {
+        view.foodLevel = foodLevel
+        view.waterLevel = waterLevel
+        view.needsDisplay = true
+    }
+
+    private func startFlashDecay() {
+        flashTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.view.foodFlash = max(0, self.view.foodFlash - 0.06)
+            self.view.waterFlash = max(0, self.view.waterFlash - 0.06)
+            self.view.needsDisplay = true
+            if self.view.foodFlash <= 0 && self.view.waterFlash <= 0 {
+                timer.invalidate()
+                self.flashTimer = nil
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        flashTimer = t
+    }
+
+    func place() {
+        let px = max(2, round(3.0 * scale))
+        let bowlW = px * 16
+        let gap = px * 4
+        let totalW = px * 4 + bowlW * 2 + gap
+        let totalH = px * 13
+        window.setContentSize(NSSize(width: totalW, height: totalH))
+
+        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = NSPoint(x: screen.maxX - totalW - 14, y: screen.minY + 2)
+        window.setFrameOrigin(origin)
+
+        let bowlH = px * 8
+        foodRect = CGRect(x: origin.x + px * 2, y: origin.y, width: bowlW, height: bowlH)
+        waterRect = CGRect(x: origin.x + px * 2 + bowlW + gap, y: origin.y, width: bowlW, height: bowlH)
+        view.needsDisplay = true
+    }
+}
+
+// MARK: - Pixel-Art Litter Box (Bottom-Left of Primary Display)
+
+final class LitterBoxView: NSView {
+    var uses: Int = 0          // 0 = clean, 1..2 = used, 3 = full/dirty
+    var scale: CGFloat = 1
+    var cleanFlash: CGFloat = 0
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let px = max(2, round(3.0 * scale))
+
+        func rect(_ gx: Int, _ gy: Int, _ gw: Int, _ gh: Int, _ color: NSColor) {
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: CGFloat(gx) * px, y: CGFloat(gy) * px, width: CGFloat(gw) * px, height: CGFloat(gh) * px))
+        }
+
+        let outline   = NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1)
+        let trayBody  = NSColor(srgbRed: 0.35, green: 0.65, blue: 0.68, alpha: 1)
+        let trayDark  = NSColor(srgbRed: 0.24, green: 0.48, blue: 0.52, alpha: 1)
+        let trayRim   = NSColor(srgbRed: 0.56, green: 0.82, blue: 0.84, alpha: 1)
+        let sand      = NSColor(srgbRed: 0.90, green: 0.83, blue: 0.68, alpha: 1)
+        let sandHi    = NSColor(srgbRed: 0.96, green: 0.91, blue: 0.78, alpha: 1)
+        let sandGrain = NSColor(srgbRed: 0.76, green: 0.68, blue: 0.54, alpha: 1)
+        let clump     = NSColor(srgbRed: 0.54, green: 0.41, blue: 0.29, alpha: 1)
+        let clumpDark = NSColor(srgbRed: 0.39, green: 0.28, blue: 0.19, alpha: 1)
+        let stink     = NSColor(srgbRed: 0.62, green: 0.82, blue: 0.46, alpha: 0.85)
+
+        // 26 x 15 pixel grid: raised back wall + low front entry tray
+        // Back hood/rim
+        rect(2, 6, 22, 4, outline)
+        rect(3, 6, 20, 3, trayDark)
+        rect(3, 8, 20, 1, trayRim)
+
+        // Sand bed inside
+        rect(3, 5, 20, 3, sand)
+        rect(4, 7, 18, 1, sandHi)
+        // Subtle litter speckles
+        rect(5, 6, 1, 1, sandGrain)
+        rect(10, 6, 1, 1, sandGrain)
+        rect(15, 6, 1, 1, sandGrain)
+        rect(20, 6, 1, 1, sandGrain)
+
+        // Clumps/mounds as the cat uses the litter box (1..3)
+        if uses >= 1 {
+            rect(6, 6, 3, 2, clump)
+            rect(7, 8, 1, 1, clumpDark)
+        }
+        if uses >= 2 {
+            rect(12, 6, 4, 2, clump)
+            rect(13, 8, 2, 1, clumpDark)
+        }
+        if uses >= 3 {
+            rect(18, 6, 3, 2, clump)
+            rect(19, 8, 1, 1, clumpDark)
+            // Subtle wavy stink wisps above the dirty box so the user knows it needs scooping
+            rect(7, 11, 1, 1, stink); rect(8, 12, 1, 1, stink); rect(7, 13, 1, 1, stink)
+            rect(13, 11, 1, 1, stink); rect(14, 12, 1, 1, stink); rect(13, 13, 1, 1, stink)
+            rect(19, 11, 1, 1, stink); rect(20, 12, 1, 1, stink); rect(19, 13, 1, 1, stink)
+        }
+
+        // Front wall of tray
+        rect(1, 0, 24, 6, outline)
+        rect(2, 1, 22, 4, trayBody)
+        rect(2, 1, 22, 1, trayDark)
+        rect(2, 4, 22, 1, trayRim)
+        // Cute paw badge on front center
+        rect(12, 2, 2, 1, trayRim)
+        rect(11, 3, 1, 1, trayRim)
+        rect(14, 3, 1, 1, trayRim)
+
+        if cleanFlash > 0.02 {
+            ctx.setFillColor(NSColor(srgbRed: 0.85, green: 1.0, blue: 0.94, alpha: cleanFlash * 0.65).cgColor)
+            ctx.fill(CGRect(x: 2 * px, y: 1 * px, width: 22 * px, height: 8 * px))
+            // Little clean sparkles above
+            let sp = NSColor(srgbRed: 0.72, green: 1.0, blue: 0.88, alpha: cleanFlash)
+            rect(7, 11, 1, 2, sp); rect(6, 12, 3, 1, sp)
+            rect(18, 10, 1, 2, sp); rect(17, 11, 3, 1, sp)
+        }
+    }
+}
+
+/// Manages the bottom-left pixel-art litter box on the primary display.
+/// Click directly on the litter box (or use the menu bar) to scoop & clean it.
+final class LitterBoxStation: NSObject {
+    private let window: NSPanel
+    private let view = LitterBoxView()
+    private var clickMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var flashTimer: Timer?
+    private var scale: CGFloat = 1
+    private var fullscreenHidden = false
+
+    private(set) var uses: Int = 0
+    private(set) var isVisible = true
+    private(set) var boxRect = CGRect.zero
+
+    var onClean: (() -> Void)?
+    var onChange: (() -> Void)?
+
+    var useX: CGFloat { boxRect.midX }
+
+    var statusText: String {
+        switch uses {
+        case 0: return "Clean"
+        case 1: return "Used (1/3)"
+        case 2: return "Used (2/3)"
+        default: return "Needs cleaning!"
+        }
+    }
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        let d = UserDefaults.standard
+        if d.object(forKey: "litterBoxUses") != nil {
+            uses = min(3, max(0, d.integer(forKey: "litterBoxUses")))
+        }
+        if d.object(forKey: "showLitterBox") != nil {
+            isVisible = d.bool(forKey: "showLitterBox")
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+        syncView()
+    }
+
+    func start() {
+        place()
+        if isVisible && !fullscreenHidden { window.orderFrontRegardless() }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            let p = NSEvent.mouseLocation
+            if self.boxRect.insetBy(dx: -6, dy: -6).contains(p) {
+                self.clean()
+            }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+    }
+
+    func dismiss() {
+        flashTimer?.invalidate()
+        flashTimer = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        window.orderOut(nil)
+    }
+
+    func setScale(_ scale: CGFloat) {
+        self.scale = scale
+        view.scale = scale
+        place()
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showLitterBox")
+        if visible && !fullscreenHidden {
+            place()
+            window.orderFrontRegardless()
+        } else {
+            window.orderOut(nil)
+        }
+        onChange?()
+    }
+
+    func setFullscreenHidden(_ hidden: Bool) {
+        guard fullscreenHidden != hidden else { return }
+        fullscreenHidden = hidden
+        if hidden || !isVisible {
+            window.orderOut(nil)
+        } else {
+            place()
+            window.orderFrontRegardless()
+        }
+    }
+
+    func clean() {
+        uses = 0
+        view.cleanFlash = 1.0
+        persist()
+        syncView()
+        startFlashDecay()
+        onClean?()
+        onChange?()
+    }
+
+    @discardableResult
+    func recordUse() -> Bool {
+        guard uses < 3 else { return false }
+        uses = min(3, uses + 1)
+        persist()
+        syncView()
+        onChange?()
+        return true
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(uses, forKey: "litterBoxUses")
+    }
+
+    private func syncView() {
+        view.uses = uses
+        view.needsDisplay = true
+    }
+
+    private func startFlashDecay() {
+        flashTimer?.invalidate()
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.view.cleanFlash = max(0, self.view.cleanFlash - 0.06)
+            self.view.needsDisplay = true
+            if self.view.cleanFlash <= 0 {
+                timer.invalidate()
+                self.flashTimer = nil
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        flashTimer = t
+    }
+
+    func place() {
+        let px = max(2, round(3.0 * scale))
+        let totalW = px * 26
+        let totalH = px * 15
+        window.setContentSize(NSSize(width: totalW, height: totalH))
+
+        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = NSPoint(x: screen.minX + 14, y: screen.minY + 2)
+        window.setFrameOrigin(origin)
+
+        boxRect = CGRect(x: origin.x + px, y: origin.y, width: px * 24, height: px * 10)
+        view.needsDisplay = true
+    }
+}
+
+// MARK: - Pixel-Art Scratching Post (Bottom-Right of Secondary Display)
+
+final class ScratchingPostView: NSView {
+    var scale: CGFloat = 1
+    /// Pendulum swing amplitude (0..1) and phase for the dangling pom-pom toy.
+    var swingAmp: CGFloat = 0
+    var swingPhase: CGFloat = 0
+    var scratchSpark: CGFloat = 0
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let px = max(2, round(3.0 * scale))
+
+        func rect(_ gx: Int, _ gy: Int, _ gw: Int, _ gh: Int, _ color: NSColor) {
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: CGFloat(gx) * px, y: CGFloat(gy) * px, width: CGFloat(gw) * px, height: CGFloat(gh) * px))
+        }
+
+        let outline    = NSColor(srgbRed: 0.14, green: 0.12, blue: 0.13, alpha: 1)
+        let baseDark   = NSColor(srgbRed: 0.45, green: 0.30, blue: 0.25, alpha: 1)
+        let baseMid    = NSColor(srgbRed: 0.62, green: 0.43, blue: 0.36, alpha: 1)
+        let baseHi     = NSColor(srgbRed: 0.78, green: 0.60, blue: 0.50, alpha: 1)
+        let sisalDark  = NSColor(srgbRed: 0.72, green: 0.57, blue: 0.37, alpha: 1)
+        let sisalMid   = NSColor(srgbRed: 0.85, green: 0.72, blue: 0.52, alpha: 1)
+        let sisalHi    = NSColor(srgbRed: 0.93, green: 0.83, blue: 0.65, alpha: 1)
+        let stringCol  = NSColor(srgbRed: 0.40, green: 0.34, blue: 0.30, alpha: 1)
+        let ballMain   = NSColor(srgbRed: 0.94, green: 0.46, blue: 0.52, alpha: 1)
+        let ballHi     = NSColor(srgbRed: 1.00, green: 0.72, blue: 0.76, alpha: 1)
+
+        // 22 x 34 grid: plush base + tall sisal post + top perch + dangling pom-pom
+        // Carpeted base (y = 0..4)
+        rect(2, 0, 18, 5, outline)
+        rect(3, 1, 16, 3, baseMid)
+        rect(3, 1, 16, 1, baseDark)
+        rect(3, 3, 16, 1, baseHi)
+
+        // Vertical sisal rope post (x = 8..13, y = 4..26)
+        rect(7, 4, 8, 22, outline)
+        for gy in 5..<26 {
+            let band = gy % 3
+            let col = band == 0 ? sisalDark : (band == 1 ? sisalMid : sisalHi)
+            rect(8, gy, 6, 1, col)
+            // Subtle rope twist weave
+            rect(8 + (gy % 4), gy, 1, 1, band == 0 ? sisalMid : sisalDark)
+        }
+
+        // Top plush platform (x = 4..17, y = 26..30)
+        rect(3, 25, 16, 5, outline)
+        rect(4, 26, 14, 3, baseMid)
+        rect(4, 26, 14, 1, baseDark)
+        rect(4, 28, 14, 1, baseHi)
+
+        // Dangling pom-pom toy on the left side (swings when scratched or clicked!)
+        let swingOffset = Int(round(sin(swingPhase) * swingAmp * 2.4))
+        let anchorX = 5
+        for step in 0..<6 {
+            let sx = anchorX + Int(round(Double(swingOffset) * Double(step) / 5.0))
+            rect(sx, 24 - step, 1, 1, stringCol)
+        }
+        let bx = max(1, min(18, anchorX + swingOffset - 1))
+        let by = 16
+        rect(bx - 1, by, 5, 4, outline)
+        rect(bx, by + 1, 3, 2, ballMain)
+        rect(bx, by + 2, 1, 1, ballHi)
+
+        // Tiny scratch sparks along the sisal post while being scratched
+        if scratchSpark > 0.05 {
+            let sp = NSColor(srgbRed: 1.0, green: 0.90, blue: 0.62, alpha: scratchSpark)
+            rect(6, 12, 1, 1, sp); rect(5, 13, 1, 1, sp)
+            rect(6, 16, 1, 1, sp); rect(5, 15, 1, 1, sp)
+            rect(15, 14, 1, 1, sp); rect(16, 15, 1, 1, sp)
+        }
+    }
+}
+
+/// Pixel-art scratching post placed in the bottom-right corner of the secondary display
+/// (falls back to the primary display if only one monitor is connected).
+final class ScratchingPostStation: NSObject {
+    private let window: NSPanel
+    private let view = ScratchingPostView()
+    private var clickMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var animTimer: Timer?
+    private var scale: CGFloat = 1
+    private var fullscreenHidden = false
+
+    private(set) var isVisible = true
+    private(set) var postRect = CGRect.zero
+
+    var onInteract: (() -> Void)?
+    var onChange: (() -> Void)?
+
+    /// Where the cat stands on the left side of the post, facing right to scratch it.
+    var scratchX: CGFloat { postRect.minX - 22 * scale }
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        let d = UserDefaults.standard
+        if d.object(forKey: "showScratchingPost") != nil {
+            isVisible = d.bool(forKey: "showScratchingPost")
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+    }
+
+    func start() {
+        place()
+        if isVisible && !fullscreenHidden { window.orderFrontRegardless() }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            let p = NSEvent.mouseLocation
+            if self.postRect.insetBy(dx: -6, dy: -6).contains(p) {
+                self.jiggle(withSpark: false)
+                self.onInteract?()
+            }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+    }
+
+    func dismiss() {
+        animTimer?.invalidate()
+        animTimer = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        window.orderOut(nil)
+    }
+
+    func setScale(_ scale: CGFloat) {
+        self.scale = scale
+        view.scale = scale
+        place()
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showScratchingPost")
+        if visible && !fullscreenHidden {
+            place()
+            window.orderFrontRegardless()
+        } else {
+            window.orderOut(nil)
+        }
+        onChange?()
+    }
+
+    func setFullscreenHidden(_ hidden: Bool) {
+        guard fullscreenHidden != hidden else { return }
+        fullscreenHidden = hidden
+        if hidden || !isVisible {
+            window.orderOut(nil)
+        } else {
+            place()
+            window.orderFrontRegardless()
+        }
+    }
+
+    func jiggle(withSpark: Bool) {
+        view.swingAmp = 1.0
+        if withSpark { view.scratchSpark = 1.0 }
+        view.needsDisplay = true
+        startAnim()
+    }
+
+    private func startAnim() {
+        guard animTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.view.swingPhase += 0.42
+            self.view.swingAmp = max(0, self.view.swingAmp - 0.025)
+            self.view.scratchSpark = max(0, self.view.scratchSpark - 0.08)
+            self.view.needsDisplay = true
+            if self.view.swingAmp <= 0.01 && self.view.scratchSpark <= 0.01 {
+                self.view.swingAmp = 0
+                self.view.scratchSpark = 0
+                timer.invalidate()
+                self.animTimer = nil
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        animTimer = t
+    }
+
+    func place() {
+        let px = max(2, round(3.0 * scale))
+        let totalW = px * 22
+        let totalH = px * 34
+        window.setContentSize(NSSize(width: totalW, height: totalH))
+
+        let screens = NSScreen.screens
+        let origin: NSPoint
+        if screens.count > 1 {
+            // Secondary monitor bottom-right corner
+            let sec = screens[1].frame
+            origin = NSPoint(x: sec.maxX - totalW - 14, y: sec.minY + 2)
+        } else {
+            // Single-monitor fallback: neatly to the left of the bowls
+            let pri = screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            origin = NSPoint(x: pri.maxX - totalW - max(130, 150 * scale), y: pri.minY + 2)
+        }
+        window.setFrameOrigin(origin)
+        postRect = CGRect(x: origin.x + px * 2, y: origin.y, width: px * 18, height: px * 30)
+        view.needsDisplay = true
+    }
+}
+
+// MARK: - Toggleable Floating Needs Monitor HUD
+
+struct CatNeedSnapshot {
+    let name: String
+    let state: String
+    let energy: Double
+    let hunger: Double
+    let thirst: Double
+    let bladder: Double
+    let mood: Double
+}
+
+final class NeedsMonitorView: NSView {
+    var snapshots: [CatNeedSnapshot] = []
+    var footerText: String = ""
+
+    override var isOpaque: Bool { false }
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let bgRect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let cardPath = CGPath(roundedRect: bgRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+        ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.15, alpha: 0.86).cgColor)
+        ctx.addPath(cardPath)
+        ctx.fillPath()
+        ctx.setStrokeColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14).cgColor)
+        ctx.setLineWidth(1)
+        ctx.addPath(cardPath)
+        ctx.strokePath()
+
+        let padX: CGFloat = 11
+        var y: CGFloat = 10
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor.white
+        ]
+        let stateAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor(srgbRed: 0.72, green: 0.78, blue: 0.88, alpha: 1)
+        ]
+        let labelAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor(srgbRed: 0.82, green: 0.85, blue: 0.90, alpha: 1)
+        ]
+        let pctAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            .foregroundColor: NSColor(srgbRed: 0.78, green: 0.82, blue: 0.88, alpha: 1)
+        ]
+        let footerAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+            .foregroundColor: NSColor(srgbRed: 0.68, green: 0.73, blue: 0.80, alpha: 1)
+        ]
+
+        func drawBar(_ label: String, value: Double, color: NSColor, threshold: Double? = nil) {
+            let clamped = min(100, max(0, value))
+            NSAttributedString(string: label, attributes: labelAttrs).draw(at: NSPoint(x: padX, y: y - 1))
+
+            let barX: CGFloat = padX + 56
+            let barW: CGFloat = bounds.width - padX * 2 - 56 - 32
+            let barH: CGFloat = 6
+            let barY: CGFloat = y + 3
+
+            let track = CGPath(roundedRect: CGRect(x: barX, y: barY, width: barW, height: barH),
+                               cornerWidth: 3, cornerHeight: 3, transform: nil)
+            ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.12).cgColor)
+            ctx.addPath(track)
+            ctx.fillPath()
+
+            let fillW = max(clamped > 0.5 ? 3 : 0, barW * CGFloat(clamped / 100.0))
+            if fillW > 0 {
+                let fillPath = CGPath(roundedRect: CGRect(x: barX, y: barY, width: fillW, height: barH),
+                                      cornerWidth: 3, cornerHeight: 3, transform: nil)
+                ctx.setFillColor(color.cgColor)
+                ctx.addPath(fillPath)
+                ctx.fillPath()
+            }
+
+            if let th = threshold {
+                let tx = barX + barW * CGFloat(th / 100.0)
+                ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.55).cgColor)
+                ctx.fill(CGRect(x: tx, y: barY - 1, width: 1, height: barH + 2))
+            }
+
+            let pctStr = NSAttributedString(string: "\(Int(clamped.rounded()))%", attributes: pctAttrs)
+            let pctSz = pctStr.size()
+            pctStr.draw(at: NSPoint(x: bounds.width - padX - pctSz.width, y: y - 1))
+            y += 15
+        }
+
+        for (idx, snap) in snapshots.enumerated() {
+            if idx > 0 {
+                ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.10).cgColor)
+                ctx.fill(CGRect(x: padX, y: y + 2, width: bounds.width - padX * 2, height: 1))
+                y += 9
+            }
+            NSAttributedString(string: snap.name, attributes: titleAttrs).draw(at: NSPoint(x: padX, y: y))
+            let stStr = NSAttributedString(string: snap.state, attributes: stateAttrs)
+            let stSz = stStr.size()
+            stStr.draw(at: NSPoint(x: bounds.width - padX - stSz.width, y: y + 1))
+            y += 18
+
+            let energyCol: NSColor
+            if snap.energy < 22 { energyCol = NSColor(srgbRed: 0.98, green: 0.42, blue: 0.42, alpha: 1) }
+            else if snap.energy < 40 { energyCol = NSColor(srgbRed: 0.98, green: 0.78, blue: 0.34, alpha: 1) }
+            else { energyCol = NSColor(srgbRed: 0.36, green: 0.88, blue: 0.54, alpha: 1) }
+
+            let hungerCol = snap.hunger >= 68
+                ? NSColor(srgbRed: 1.0, green: 0.44, blue: 0.34, alpha: 1)
+                : NSColor(srgbRed: 1.0, green: 0.65, blue: 0.34, alpha: 1)
+            let thirstCol = snap.thirst >= 68
+                ? NSColor(srgbRed: 0.24, green: 0.76, blue: 1.0, alpha: 1)
+                : NSColor(srgbRed: 0.40, green: 0.80, blue: 1.0, alpha: 1)
+            let litterCol = snap.bladder >= 68
+                ? NSColor(srgbRed: 0.32, green: 0.92, blue: 0.70, alpha: 1)
+                : NSColor(srgbRed: 0.45, green: 0.86, blue: 0.72, alpha: 1)
+            let moodCol = NSColor(srgbRed: 0.98, green: 0.50, blue: 0.68, alpha: 1)
+
+            drawBar("Energy",   value: snap.energy,  color: energyCol)
+            drawBar("Hunger",   value: snap.hunger,  color: hungerCol, threshold: 68)
+            drawBar("Thirst",   value: snap.thirst,  color: thirstCol, threshold: 68)
+            drawBar("Bathroom", value: snap.bladder, color: litterCol, threshold: 68)
+            drawBar("Mood",     value: snap.mood,    color: moodCol)
+        }
+
+        if !footerText.isEmpty {
+            ctx.setFillColor(NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.10).cgColor)
+            ctx.fill(CGRect(x: padX, y: y + 1, width: bounds.width - padX * 2, height: 1))
+            y += 6
+            let fStr = NSAttributedString(string: footerText, attributes: footerAttrs)
+            fStr.draw(at: NSPoint(x: padX, y: y))
+        }
+    }
+}
+
+final class NeedsMonitor: NSObject {
+    private let window: NSPanel
+    private let view = NeedsMonitorView()
+    private var timer: Timer?
+    private var spaceObserver: NSObjectProtocol?
+    private var fullscreenHidden = false
+
+    private(set) var isVisible = true
+    var dataProvider: (() -> ([CatNeedSnapshot], String))?
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 224, height: 120),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        let d = UserDefaults.standard
+        if d.object(forKey: "showNeedsMonitor") != nil {
+            isVisible = d.bool(forKey: "showNeedsMonitor")
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+    }
+
+    func start() {
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+        applyVisibility()
+    }
+
+    func dismiss() {
+        stopTimer()
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        window.orderOut(nil)
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showNeedsMonitor")
+        applyVisibility()
+    }
+
+    func setFullscreenHidden(_ hidden: Bool) {
+        guard fullscreenHidden != hidden else { return }
+        fullscreenHidden = hidden
+        applyVisibility()
+    }
+
+    func refreshNow() {
+        guard isVisible && !fullscreenHidden, let data = dataProvider?() else { return }
+        view.snapshots = data.0
+        view.footerText = data.1
+        let count = max(1, data.0.count)
+        let perCatH: CGFloat = 18 + 5 * 15 // 93
+        let sepH: CGFloat = count > 1 ? CGFloat(count - 1) * 9 : 0
+        let totalH: CGFloat = 10 + CGFloat(count) * perCatH + sepH + 24 + 6
+        let totalW: CGFloat = 224
+        if abs(window.frame.height - totalH) > 0.5 || abs(window.frame.width - totalW) > 0.5 {
+            window.setContentSize(NSSize(width: totalW, height: totalH))
+            place()
+        }
+        view.needsDisplay = true
+    }
+
+    private func applyVisibility() {
+        if isVisible && !fullscreenHidden {
+            refreshNow()
+            place()
+            window.orderFrontRegardless()
+            startTimer()
+        } else {
+            stopTimer()
+            window.orderOut(nil)
+        }
+    }
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.refreshNow() }
+        t.tolerance = 0.05
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func place() {
+        let screen = NSScreen.screens.first ?? NSScreen.main
+        let vf = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = NSPoint(x: vf.maxX - window.frame.width - 14, y: vf.maxY - window.frame.height - 12)
+        window.setFrameOrigin(origin)
+    }
+}
+
+// MARK: - Startup Cat House Intro
+
+/// Cozy pixel-art cat house that pops up on launch, lets the cat(s) walk out of its
+/// doorway with a cheerful greeting, and gently fades away.
+final class CatHouseView: NSView {
+    var scale: CGFloat = 1
+    var isOccupied = false
+    var zzzPhase: CGFloat = 0
+
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let px = max(2, round(4.0 * scale))
+
+        func rect(_ gx: Int, _ gy: Int, _ gw: Int, _ gh: Int, _ color: NSColor) {
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: CGFloat(gx) * px, y: CGFloat(gy) * px, width: CGFloat(gw) * px, height: CGFloat(gh) * px))
+        }
+
+        let outline  = NSColor(srgbRed: 0.14, green: 0.11, blue: 0.11, alpha: 1)
+        let wall     = NSColor(srgbRed: 0.95, green: 0.87, blue: 0.77, alpha: 1)
+        let wallDark = NSColor(srgbRed: 0.84, green: 0.74, blue: 0.61, alpha: 1)
+        let wallHi   = NSColor(srgbRed: 0.99, green: 0.95, blue: 0.88, alpha: 1)
+        let roof     = NSColor(srgbRed: 0.84, green: 0.36, blue: 0.24, alpha: 1)
+        let roofDark = NSColor(srgbRed: 0.66, green: 0.24, blue: 0.14, alpha: 1)
+        let roofHi   = NSColor(srgbRed: 0.94, green: 0.50, blue: 0.37, alpha: 1)
+        let wood     = NSColor(srgbRed: 0.55, green: 0.35, blue: 0.23, alpha: 1)
+        let interior = NSColor(srgbRed: 0.11, green: 0.08, blue: 0.10, alpha: 1)
+        let innerHi  = NSColor(srgbRed: 0.19, green: 0.14, blue: 0.17, alpha: 1)
+        let emblem   = NSColor(srgbRed: 0.96, green: 0.45, blue: 0.52, alpha: 1)
+        let mat      = NSColor(srgbRed: 0.78, green: 0.56, blue: 0.35, alpha: 1)
+        let grass    = NSColor(srgbRed: 0.42, green: 0.68, blue: 0.38, alpha: 1)
+
+        // Base body outline & walls (34 x 28 grid)
+        rect(3, 0, 28, 18, outline)
+        rect(4, 1, 26, 16, wall)
+        rect(4, 1, 26, 1, wallDark)
+        rect(4, 5, 26, 1, wallDark)
+        rect(4, 9, 26, 1, wallDark)
+        rect(4, 13, 26, 1, wallDark)
+        rect(4, 15, 26, 2, wallDark)   // eave shadow
+        rect(5, 2, 2, 12, wallHi)      // subtle sunlit edge
+
+        // Cute gabled roof (widening from peak at y=25 down to eaves at y=16)
+        for step in 0..<10 {
+            let gy = 16 + step
+            let inset = step
+            let gw = 34 - inset * 2
+            guard gw >= 6 else { break }
+            rect(inset, gy, gw, 1, outline)
+            if gw > 2 {
+                let fillCol: NSColor
+                if step == 0 { fillCol = roofDark }
+                else if step % 3 == 1 { fillCol = roofHi }
+                else { fillCol = roof }
+                rect(inset + 1, gy, gw - 2, 1, fillCol)
+            }
+        }
+        // Top cap outline
+        rect(10, 25, 14, 1, outline)
+
+        // Cute cat-ear peaks on top of the roof!
+        // Left ear
+        rect(8, 23, 5, 1, outline); rect(9, 24, 4, 1, outline); rect(10, 25, 3, 1, outline); rect(11, 26, 2, 1, outline)
+        rect(9, 23, 3, 1, roof); rect(10, 24, 2, 1, roofHi); rect(11, 25, 1, 1, emblem)
+        // Right ear
+        rect(21, 23, 5, 1, outline); rect(21, 24, 4, 1, outline); rect(21, 25, 3, 1, outline); rect(21, 26, 2, 1, outline)
+        rect(22, 23, 3, 1, roof); rect(22, 24, 2, 1, roofHi); rect(22, 25, 1, 1, emblem)
+
+        // Cozy arched doorway at bottom center
+        rect(10, 0, 14, 12, wood)
+        rect(11, 12, 12, 1, wood)
+        rect(12, 13, 10, 1, wood)
+        rect(11, 0, 12, 11, interior)
+        rect(12, 11, 10, 1, interior)
+        rect(13, 12, 8, 1, interior)
+        rect(12, 1, 2, 9, innerHi)
+        if isOccupied {
+            // Warm cozy glow inside the doorway + gentle sleeping Zzz above the roof
+            let glow = NSColor(srgbRed: 0.98, green: 0.76, blue: 0.38, alpha: 0.48)
+            rect(12, 1, 10, 9, glow)
+            rect(13, 10, 8, 2, NSColor(srgbRed: 0.98, green: 0.76, blue: 0.38, alpha: 0.28))
+            let zT = zzzPhase.truncatingRemainder(dividingBy: 1.0)
+            let zAlpha = zT < 0.2 ? (zT / 0.2) : (zT > 0.7 ? (1 - zT) / 0.3 : 1.0)
+            let zAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: max(10, 12 * scale), weight: .bold),
+                .foregroundColor: NSColor(srgbRed: 0.78, green: 0.88, blue: 1.0, alpha: max(0, zAlpha)),
+                .strokeColor: NSColor(srgbRed: 0.14, green: 0.18, blue: 0.32, alpha: max(0, zAlpha) * 0.9),
+                .strokeWidth: -3.0
+            ]
+            let zX = 17 * px + sin(zT * .pi * 2) * 5 * scale
+            let zY = 23 * px + zT * 14 * scale
+            NSAttributedString(string: "Z", attributes: zAttrs).draw(at: NSPoint(x: zX, y: zY))
+        }
+
+        // Little heart/paw crest above doorway
+        rect(16, 15, 2, 1, emblem)
+        rect(15, 16, 4, 1, emblem)
+        rect(15, 17, 1, 1, emblem)
+        rect(18, 17, 1, 1, emblem)
+
+        // Welcome mat & tiny grass tufts
+        rect(11, 0, 12, 1, mat)
+        rect(2, 0, 2, 2, grass)
+        rect(30, 0, 2, 2, grass)
+    }
+}
+
+final class CatHouse: NSObject {
+    private let window: NSPanel
+    private let view = CatHouseView()
+    private var timer: Timer?
+    private var age: TimeInterval = 0
+    private let holdDuration: TimeInterval
+    private var baseOrigin = NSPoint.zero
+
+    let centerX: CGFloat
+
+    init(at centerX: CGFloat, floorY: CGFloat, scale: CGFloat, holdDuration: TimeInterval) {
+        self.centerX = centerX
+        self.holdDuration = holdDuration
+        let px = max(2, round(4.0 * scale))
+        let w = px * 34
+        let h = px * 28
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        view.scale = scale
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        // One level below the cat so the cat steps cleanly in front out of the doorway.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+        window.alphaValue = 0
+
+        baseOrigin = NSPoint(x: centerX - w / 2, y: floorY + 2)
+        window.setFrameOrigin(NSPoint(x: baseOrigin.x, y: baseOrigin.y - 10))
+    }
+
+    func play() {
+        window.orderFrontRegardless()
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.step() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func dismiss() {
+        timer?.invalidate()
+        timer = nil
+        window.orderOut(nil)
+    }
+
+    private func step() {
+        age += 1.0 / 60.0
+        let fadeIn = 0.42
+        let fadeOutStart = fadeIn + holdDuration
+        let fadeOut = 0.65
+
+        if age < fadeIn {
+            let u = CGFloat(age / fadeIn)
+            let ease = 1 - pow(1 - u, 3)
+            window.alphaValue = ease
+            window.setFrameOrigin(NSPoint(x: baseOrigin.x, y: baseOrigin.y - (1 - ease) * 10))
+        } else if age < fadeOutStart {
+            window.alphaValue = 1
+            window.setFrameOrigin(baseOrigin)
+        } else if age < fadeOutStart + fadeOut {
+            let u = CGFloat((age - fadeOutStart) / fadeOut)
+            window.alphaValue = max(0, 1 - u)
+            window.setFrameOrigin(NSPoint(x: baseOrigin.x, y: baseOrigin.y - u * 6))
+        } else {
+            dismiss()
+        }
+    }
+}
+
+/// Persistent cozy pixel-art cat house sitting on the primary display where cats can
+/// probabilistically go curl up for a nap (and where they emerge on app launch).
+final class CatHouseStation: NSObject {
+    private let window: NSPanel
+    private let view = CatHouseView()
+    private var clickMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var animTimer: Timer?
+    private var scale: CGFloat = 1
+    private var fullscreenHidden = false
+
+    private(set) var isVisible = true
+    private(set) var isOccupied = false
+    private(set) var houseRect = CGRect.zero
+
+    var onWakeOccupant: (() -> Void)?
+    var onChange: (() -> Void)?
+
+    var doorwayX: CGFloat { houseRect.midX }
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
+        super.init()
+        let d = UserDefaults.standard
+        if d.object(forKey: "showCatHouse") != nil {
+            isVisible = d.bool(forKey: "showCatHouse")
+        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)))
+        window.ignoresMouseEvents = true
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.contentView = view
+    }
+
+    func start() {
+        place()
+        if isVisible && !fullscreenHidden { window.orderFrontRegardless() }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden, self.isOccupied else { return }
+            let p = NSEvent.mouseLocation
+            if self.houseRect.insetBy(dx: -4, dy: -4).contains(p) {
+                self.onWakeOccupant?()
+            }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isVisible, !self.fullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+    }
+
+    func dismiss() {
+        animTimer?.invalidate()
+        animTimer = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        window.orderOut(nil)
+    }
+
+    func setScale(_ scale: CGFloat) {
+        self.scale = scale
+        view.scale = scale
+        place()
+    }
+
+    func setVisible(_ visible: Bool) {
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showCatHouse")
+        if visible && !fullscreenHidden {
+            place()
+            window.orderFrontRegardless()
+        } else {
+            if isOccupied { onWakeOccupant?() }
+            window.orderOut(nil)
+        }
+        onChange?()
+    }
+
+    func setFullscreenHidden(_ hidden: Bool) {
+        guard fullscreenHidden != hidden else { return }
+        fullscreenHidden = hidden
+        if hidden || !isVisible {
+            window.orderOut(nil)
+        } else {
+            place()
+            window.orderFrontRegardless()
+        }
+    }
+
+    func setOccupied(_ occupied: Bool) {
+        guard isOccupied != occupied else { return }
+        isOccupied = occupied
+        view.isOccupied = occupied
+        view.needsDisplay = true
+        if occupied {
+            startAnim()
+        } else {
+            animTimer?.invalidate()
+            animTimer = nil
+        }
+    }
+
+    private func startAnim() {
+        guard animTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
+            guard let self, self.isOccupied else { return }
+            self.view.zzzPhase += 0.025
+            self.view.needsDisplay = true
+        }
+        RunLoop.main.add(t, forMode: .common)
+        animTimer = t
+    }
+
+    func place() {
+        let px = max(2, round(4.0 * scale))
+        let w = px * 34
+        let h = px * 28
+        window.setContentSize(NSSize(width: w, height: h))
+
+        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        // Sit nicely to the right of the litter box on the primary display.
+        let origin = NSPoint(x: screen.minX + max(130, 150 * scale), y: screen.minY + 2)
+        window.setFrameOrigin(origin)
+        houseRect = CGRect(x: origin.x + px * 3, y: origin.y, width: px * 28, height: px * 26)
+        view.needsDisplay = true
+    }
+}
+
+/// Autonomous needs-driven goal for the Utility AI.
+enum CatGoal {
+    case none
+    case goEat
+    case eating
+    case begFood
+    case goDrink
+    case drinking
+    case begWater
+    case goLitter
+    case usingLitter
+    case begLitter
+    case goScratch
+    case scratching
+    case goSleepInHouse
+    case sleepingInHouse
+}
+
 // MARK: - The pet
 
 final class CatPet: NSObject {
 
     // MARK: tuning
-    private let walkSpeed: CGFloat = 62
+    private let walkSpeed: CGFloat = 56
     private let trotSpeed: CGFloat = 125
-    private let runSpeed: CGFloat = 210
-    private let stalkSpeed: CGFloat = 26
+    private let runSpeed: CGFloat = 310
+    private let stalkSpeed: CGFloat = 28
+    private var speedScale: CGFloat { 0.55 + 0.45 * view.scale }
+    private let defaultJumpHeight: CGFloat = 120
+    private let defaultJumpDuration: TimeInterval = 0.55
     private let rollHeight: CGFloat = 90
     private let rollDuration: TimeInterval = 0.75
-    private let fadeDuration: TimeInterval = 0.14
-    private let chaseCooldown: TimeInterval = 5
-    /// Cat attitude: how often a click actually gets a reaction.
-    private let attentionChance: Double = 0.3
-    /// Less chasing: how often a darting cursor is worth the trouble at all.
-    private let chaseChance: Double = 0.35
-    private let pounceSpeed: CGFloat = 300
-    private let socialChance: Double = 0.6
+    private let fadeDuration: TimeInterval = 0.11
+    private let pounceSpeed: CGFloat = 360
     /// Further apart than this the cats can't see each other, so they only follow.
     private let greetRange: CGFloat = 520
+    // The mount-and-bite, as fractions of the pinned cat's frame width:
+    // where its neck is, where the biter's head is, and how high the biter
+    // rides with its paws beside the other cat's body.
+    private let biteNeck: CGFloat = 0.55
+    private let biteHead: CGFloat = 0.85
+    private let biteRide: CGFloat = 0.3
+    /// How long each part of the bite lasts.
+    private let biteCrouch: TimeInterval = 0.3
+    private let biteMount: TimeInterval = 0.56
+    private let biteChomp: TimeInterval = 1.45
+    private let biteLeave: TimeInterval = 0.6
+    /// How high the biter arcs over the other cat, in ride heights.
+    private let biteHop: CGFloat = 2
 
     // MARK: state
     private let sheet: CatSheet
-    /// Where this cat aims relative to the cursor, so two cats don't stack.
-    private let targetOffset: CGFloat
-    private let window: NSWindow
+    private let personality: CatPersonality
+    /// Where this cat aims relative to the cursor (unscaled), so two cats don't stack.
+    private let baseTargetOffset: CGFloat
+    private var targetOffset: CGFloat { baseTargetOffset * view.scale }
+    private let window: NSPanel
     private let view = PetView()
     /// The unscaled size of the biggest frame.
     private var baseSize = CGSize(width: 10, height: 10)
+    /// Extra transparent headroom above the cat for floating Zzz / hearts / break pill.
+    private var particleHeadroom: CGFloat { max(32, 52 * view.scale) }
     /// Keyed "r<row>c<col>", so a sheet cut into more columns just works.
     private var frames: [String: CGImage] = [:]
     private var action: Action = .idle
-    private var clip = Action.idle.clip
+    private var clip = Action.idle.clip(for: .cocoa)
     private var clipTime: TimeInterval = 0
     private var framePos = 0
     private var fade: CGFloat = 1
     private var facingLeft = false
+    /// Clean fade-out / invisible reposition / fade-in when crossing between displays
+    /// (prevents macOS separate-Spaces window clipping, Retina->1x flash, and floor height jump).
+    private enum MonitorCrossPhase { case none, fadingOut, fadingIn }
+    private var crossPhase: MonitorCrossPhase = .none
+    private var crossTime: TimeInterval = 0
+    private var crossCooldown: TimeInterval = 0
+    private var crossTargetX: CGFloat = 0
+    private var crossScreenMinX: CGFloat = 0
+    private var crossScreenMaxX: CGFloat = 0
+    private var smoothedFloorY: CGFloat?
     /// Which way the cat is travelling: 1 to the right, -1 to the left.
     private var direction: CGFloat = 1
 
@@ -206,10 +1864,159 @@ final class CatPet: NSObject {
     private var pendingSleep = false
     private var decisionIn: TimeInterval = 2
     private var cooldown: TimeInterval = 0
+    private var glanceCooldown: TimeInterval = 0
     private var mouseStillFor: TimeInterval = 0
     private var dartUntil: TimeInterval = 0
     private var clock: TimeInterval = 0
+    private var lastTickTime: TimeInterval = 0
     private var lastMouse = NSEvent.mouseLocation
+
+    // MARK: user-rhythm & desktop awareness
+    weak var bowls: BowlStation?
+    weak var litterBox: LitterBoxStation?
+    weak var scratchingPost: ScratchingPostStation?
+    weak var catHouse: CatHouseStation?
+    weak var needsMonitor: NeedsMonitor?
+    var autoHideFullscreen = false {
+        didSet { if !autoHideFullscreen && isFullscreenHidden { setFullscreenHidden(false) } }
+    }
+    var walkOnWindows = true {
+        didSet { if !walkOnWindows && isPerched { hopDown() } }
+    }
+    /// Pomodoro break interval in minutes (0 = disabled).
+    var breakMinutes: Int = 25 {
+        didSet { if breakMinutes == 0 { activeWorkFor = 0 } }
+    }
+    /// Only one cat leads break reminders when both are on screen.
+    var isBreakGuide = true
+
+    // MARK: Utility AI internal needs (0...100)
+    private(set) var energy: Double = 80
+    private(set) var hunger: Double = 25
+    private(set) var thirst: Double = 20
+    private(set) var bladder: Double = 18
+    private(set) var boredom: Double = 35
+    private(set) var mood: Double = 70
+
+    private var goal: CatGoal = .none
+    private var goalUntil: TimeInterval = 0
+    private var begCooldown: TimeInterval = 0
+    private var litterBegCooldown: TimeInterval = 0
+    private var scratchCooldown: TimeInterval = 0
+    private var scratchPulseIn: TimeInterval = 0
+    private var goalFxIn: TimeInterval = 0
+    private var litterStage = 0
+    private(set) var inHouse = false
+    private var needBubbleCooldown: TimeInterval = 8
+    private var needsSaveIn: TimeInterval = 30
+    private var wakeEnergyTarget: Double = 90
+    private var postWakeCheck = false
+
+    // MARK: startup house emergence intro
+    private var introActive = false
+    private var introDelay: TimeInterval = 0
+    private var introWalkTime: TimeInterval = 0
+    private var introWalkDuration: TimeInterval = 1.05
+    private var introDir: CGFloat = 1
+
+    private var isFullscreenHidden = false
+    private var desktopCheckIn: TimeInterval = 0
+    private var visibleLedges: [WindowLedge] = []
+    private var perchLedge: WindowLedge?
+    private var perchUntil: TimeInterval = 0
+    private var perchCooldown: TimeInterval = 12
+    private var hoppingSurface = false
+    private var hopFromX: CGFloat = 0
+    private var hopToX: CGFloat = 0
+    private var hopFromY: CGFloat = 0
+    private var hopToY: CGFloat = 0
+    private var sleepTargetX: CGFloat = 0
+    private var activeWorkFor: TimeInterval = 0
+    private var breakNudgePlay = false
+
+    // MARK: particles
+    private var particles: [Particle] = []
+    private var zzzCooldown: TimeInterval = 0.8
+    private var heartCooldown: TimeInterval = 0.2
+    private var hadParticles = false
+
+    private var lastOrigin: NSPoint?
+    private var lastDrawnImage: CGImage?
+    private var lastDrawnPrevious: CGImage?
+    private var lastDrawnFade: CGFloat = -1
+    private var lastDrawnFacingLeft = false
+    private var lastDrawnRotation: CGFloat = 0
+    private var lastDrawnScale: CGFloat = -1
+
+    private var isPerched: Bool { perchLedge != nil }
+
+    // Personality- and mood-modulated parameters.
+    /// Continuous multiplier (~0.35 when grumpy at 25% -> ~1.05 at 70% -> ~1.60 when ecstatic at 100%).
+    private var moodPlayBias: Double {
+        if mood < 45 {
+            return 0.35 + max(0, mood - 25.0) / 20.0 * 0.45
+        } else if mood > 80 {
+            return 1.15 + min(20.0, mood - 80.0) / 20.0 * 0.45
+        }
+        return 0.80 + (mood - 45.0) / 35.0 * 0.35
+    }
+
+    private var effectiveAttentionChance: Double {
+        min(0.92, max(0.10, (0.18 + 0.36 * personality.affection) * moodPlayBias))
+    }
+    private var effectivePettingSleep: TimeInterval {
+        (7.5 - 3.5 * personality.affection) * (1.12 - 0.22 * (mood / 100.0))
+    }
+
+    /// Human-readable status for the menu bar header.
+    var statusSummary: String {
+        return "\(sheet.title): \(currentStateLabel) · Energy \(Int(energy.rounded()))%"
+    }
+
+    var currentStateLabel: String {
+        if isAway { return "Out roaming" }
+        switch goal {
+        case .goEat:       return "Going to eat"
+        case .eating:      return "Eating"
+        case .begFood:     return "Wants food"
+        case .goDrink:     return "Going to drink"
+        case .drinking:    return "Drinking"
+        case .begWater:    return "Wants water"
+        case .goLitter:    return "Going to litter"
+        case .usingLitter: return "Using litter"
+        case .begLitter:   return "Needs clean litter"
+        case .goScratch:   return "Going to scratch"
+        case .scratching:  return "Scratching"
+        case .goSleepInHouse:  return "Going to house"
+        case .sleepingInHouse: return "Sleeping in house"
+        case .none:        break
+        }
+        if action == .sleep { return "Napping" }
+        if petting { return "Purring" }
+        if isPerched { return "On window" }
+        if social != .none { return "Playing together" }
+        if action == .play || action == .zoom || action == .chase { return "Playful" }
+        if action == .walk { return "Walking" }
+        if action == .trot { return "Trotting" }
+        if action == .run { return "Running" }
+        if action == .lounge { return "Lounging" }
+        if action == .sit { return mood < 45 ? "Grumpy" : "Sitting" }
+        if mood >= 82 { return "Happy" }
+        if mood < 45 { return "Grumpy" }
+        return "Chilling"
+    }
+
+    var needSnapshot: CatNeedSnapshot {
+        CatNeedSnapshot(
+            name: sheet.title,
+            state: currentStateLabel,
+            energy: energy,
+            hunger: hunger,
+            thirst: thirst,
+            bladder: bladder,
+            mood: mood
+        )
+    }
 
     /// The other cat, when two are on screen.
     weak var partner: CatPet?
@@ -219,10 +2026,20 @@ final class CatPet: NSObject {
     /// When the current session began: the mirror routine is timed off the
     /// cat that started it, so both cats change move at the same moment.
     private var socialStart: TimeInterval = 0
+    private var lastMirrorStep = -1
     /// In a game of chase, whether this cat is the one doing the chasing.
     private var isChaser = false
     /// In a game of chase, when the next pounce is allowed.
     private var pounceReadyAt: TimeInterval = 0
+    /// The stage of the mount-and-bite. The biter keeps it; the cat being
+    /// bitten reads it off the other cat.
+    private(set) var biteStage: BiteStage = .off
+    private var biteStart: TimeInterval = 0
+    private var biteFromX: CGFloat = 0
+    private var biteToX: CGFloat = 0
+    private var biteFrame = -1
+    private var biteKickAt: TimeInterval = 0
+    private var biteKickEnd: TimeInterval = 0
 
     /// The button is down on the cat (it might be a stroke rather than a click).
     private var pressing = false
@@ -238,6 +2055,7 @@ final class CatPet: NSObject {
     private var reactTimer: Timer?
     private var wakeTimer: Timer?
     private var monitor: Any?
+    private var spaceObserver: NSObjectProtocol?
     private var lastClickAt: TimeInterval = 0
     private var lastClickPoint = CGPoint.zero
 
@@ -253,13 +2071,108 @@ final class CatPet: NSObject {
 
     init(sheet: CatSheet, targetOffset: CGFloat = 0) {
         self.sheet = sheet
-        self.targetOffset = targetOffset
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
-                          styleMask: [.borderless, .nonactivatingPanel],
-                          backing: .buffered, defer: false)
+        self.personality = sheet.personality
+        self.baseTargetOffset = targetOffset
+        self.clip = Action.idle.clip(for: sheet)
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10),
+                         styleMask: [.borderless, .nonactivatingPanel],
+                         backing: .buffered, defer: false)
         super.init()
+        loadNeeds()
         configureWindow()
         loadFrames()
+    }
+
+    private func loadNeeds() {
+        let d = UserDefaults.standard
+        let p = "needs_\(sheet.rawValue)_"
+        energy  = d.object(forKey: p + "energy")  != nil ? min(100, max(5, d.double(forKey: p + "energy")))  : (sheet == .cocoa ? 82 : 68)
+        hunger  = d.object(forKey: p + "hunger")  != nil ? min(100, max(0, d.double(forKey: p + "hunger")))  : 28
+        thirst  = d.object(forKey: p + "thirst")  != nil ? min(100, max(0, d.double(forKey: p + "thirst")))  : 24
+        bladder = d.object(forKey: p + "bladder") != nil ? min(100, max(0, d.double(forKey: p + "bladder"))) : 18
+        boredom = d.object(forKey: p + "boredom") != nil ? min(100, max(0, d.double(forKey: p + "boredom"))) : 35
+        mood    = d.object(forKey: p + "mood")    != nil ? min(100, max(25, d.double(forKey: p + "mood")))   : 70
+    }
+
+    func saveNeeds() {
+        let d = UserDefaults.standard
+        let p = "needs_\(sheet.rawValue)_"
+        d.set(energy, forKey: p + "energy")
+        d.set(hunger, forKey: p + "hunger")
+        d.set(thirst, forKey: p + "thirst")
+        d.set(bladder, forKey: p + "bladder")
+        d.set(boredom, forKey: p + "boredom")
+        d.set(mood, forKey: p + "mood")
+    }
+
+    /// Called when the user clicks the cat house while occupied (or hides the house).
+    func wakeFromHouse() {
+        guard inHouse else { return }
+        exitHouse(withWakeCheck: false)
+    }
+
+    private func exitHouse(withWakeCheck: Bool) {
+        inHouse = false
+        catHouse?.setOccupied(false)
+        goal = .none
+        window.alphaValue = 1
+        postWakeCheck = withWakeCheck
+        spawnParticle(.heart)
+        setAction(.stretch)
+        decisionIn = 2.0
+        placeWindow(forceDisplay: true)
+        window.orderFrontRegardless()
+    }
+
+    /// Called when the user clicks the scratching post: a bored/awake cat notices the jiggling toy!
+    func notifyScratchPostClicked() {
+        guard !isAway && !isFullscreenHidden && action != .sleep && !petting && goal == .none else { return }
+        guard energy > 28 && (boredom > 20 || Double.random(in: 0...1) < 0.55) else { return }
+        pendingSleep = false
+        endSocial()
+        scratchCooldown = 0
+        if isPerched { hopDown() }
+        goal = .goScratch
+        decisionIn = 0.5
+    }
+
+    /// Called when the user cleans the litter box: a cat that needs it notices and heads over!
+    func notifyLitterCleaned() {
+        guard !isAway && !isFullscreenHidden else { return }
+        mood = min(100, mood + 4)
+        litterBegCooldown = 0
+        if bladder > 42 {
+            pendingSleep = false
+            endSocial()
+            spawnParticle(.heart)
+            if isPerched { hopDown() }
+            goal = .goLitter
+            decisionIn = 0.5
+        }
+    }
+
+    /// Called when the user refills a bowl: a hungry or thirsty cat notices and trots over!
+    func notifyBowlRefilled(food: Bool, water: Bool) {
+        guard !isAway && !isFullscreenHidden else { return }
+        if food && hunger > 40 {
+            mood = min(100, mood + 6)
+            begCooldown = 0
+            pendingSleep = false
+            endSocial()
+            spawnParticle(.heart)
+            if isPerched { hopDown() }
+            goal = .goEat
+            decisionIn = 0.5
+        } else if water && thirst > 40 {
+            mood = min(100, mood + 4)
+            begCooldown = 0
+            pendingSleep = false
+            endSocial()
+            spawnParticle(.heart)
+            if isPerched { hopDown() }
+            goal = .goDrink
+            decisionIn = 0.5
+        }
     }
 
     // MARK: setup
@@ -268,7 +2181,10 @@ final class CatPet: NSObject {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
-        window.level = .statusBar          // above ordinary windows and the Dock
+        window.hidesOnDeactivate = false
+        window.isFloatingPanel = true
+        // Stay one level above statusBar so clicking the menu bar, Dock, or fullscreen apps doesn't push the cat behind.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
         window.ignoresMouseEvents = true   // clicks pass through to your work
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         window.contentView = view
@@ -300,30 +2216,59 @@ final class CatPet: NSObject {
     /// Resize the cat (1 = as drawn on the sheet).
     func setScale(_ scale: CGFloat) {
         view.scale = scale
-        window.setContentSize(NSSize(width: baseSize.width * scale, height: baseSize.height * scale))
-        placeWindow()
+        let catH = baseSize.height * scale
+        view.catHeight = catH
+        window.setContentSize(NSSize(width: baseSize.width * scale, height: catH + particleHeadroom))
+        let b = bounds
+        if b.hi >= b.lo {
+            x = min(max(x, b.lo), b.hi)
+        }
+        placeWindow(forceDisplay: true)
     }
 
     var statusImage: NSImage? {
-        guard let first = frames["r0c0"] else { return nil }
-        return NSImage(cgImage: first, size: NSSize(width: 18, height: 18))
+        guard let first = frames["r0c0"] ?? frames.values.first else { return nil }
+        let h: CGFloat = 18
+        let w = max(1, round(h * CGFloat(first.width) / CGFloat(first.height)))
+        return NSImage(cgImage: first, size: NSSize(width: w, height: h))
     }
 
-    func start() {
-        // Start on the screen the cursor is on.
+    func start(fromHouseAt houseX: CGFloat? = nil, delay: TimeInterval = 0, walkDirection: CGFloat = 1) {
+        // Start either inside the startup cat house doorway or on the cursor's screen.
         let mouse = NSEvent.mouseLocation
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
-            x = screen.frame.midX + targetOffset * 2
+        if let houseX {
+            x = houseX
+            introActive = true
+            introDelay = delay
+            introWalkTime = 0
+            introDir = walkDirection >= 0 ? 1 : -1
+            direction = introDir
+            facingLeft = introDir < 0
+            window.alphaValue = 0
         } else {
-            x = Self.world.midX + targetOffset * 2
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main {
+                x = screen.frame.midX + targetOffset * 2
+            } else {
+                x = Self.world.midX + targetOffset * 2
+            }
+            window.alphaValue = 1
         }
+        let b = bounds
+        if b.hi >= b.lo {
+            x = min(max(x, b.lo), b.hi)
+        }
+        crossPhase = .none
+        crossCooldown = 0
+        smoothedFloorY = Self.floor(at: x) + 2
         lastMouse = mouse
-        placeWindow()
+        view.current = currentImage
+        view.fade = fade
+        placeWindow(forceDisplay: true)
         window.orderFrontRegardless()
 
         // The window ignores mouse events, so clicks are picked up globally.
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            guard let self else { return }
+            guard let self, !self.isAway, !self.isFullscreenHidden else { return }
             let p = NSEvent.mouseLocation
             guard self.catRect.insetBy(dx: -12, dy: -12).contains(p) else { return }
 
@@ -361,12 +2306,24 @@ final class CatPet: NSObject {
             }
         }
 
+        // Keep the cat on top when switching into or out of fullscreen Spaces.
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, !self.isAway, !self.isFullscreenHidden else { return }
+            self.window.orderFrontRegardless()
+        }
+
         startTicking()
     }
 
     private func startTicking() {
         guard tickTimer == nil else { return }
+        lastTickTime = ProcessInfo.processInfo.systemUptime
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 1.0 / 240.0
         RunLoop.main.add(t, forMode: .common)
         tickTimer = t
     }
@@ -378,6 +2335,8 @@ final class CatPet: NSObject {
 
     /// Take the cat off the screen for good (used when switching cats).
     func dismiss() {
+        if inHouse { inHouse = false; catHouse?.setOccupied(false) }
+        saveNeeds()
         stopTicking()
         reactTimer?.invalidate()
         reactTimer = nil
@@ -385,6 +2344,10 @@ final class CatPet: NSObject {
         wakeTimer = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        partner = nil
+        catRect = .zero
         window.orderOut(nil)
     }
 
@@ -394,7 +2357,22 @@ final class CatPet: NSObject {
     func vanish() {
         guard !isAway else { return }
         isAway = true
+        isFullscreenHidden = false
+        if inHouse { inHouse = false; catHouse?.setOccupied(false) }
         social = .none
+        biteStage = .off
+        biteKickAt = 0
+        goal = .none
+        pendingSleep = false
+        saveNeeds()
+        perchLedge = nil
+        hoppingSurface = false
+        pressing = false
+        petting = false
+        pettedFor = 0
+        particles.removeAll()
+        view.particles = []
+        catRect = .zero
         let away = TimeInterval.random(in: 15 * 60 ... 45 * 60)
         awayUntil = Date().addingTimeInterval(away)
         reactTimer?.invalidate()
@@ -419,11 +2397,325 @@ final class CatPet: NSObject {
     private func comeBack() {
         guard isAway else { return }
         isAway = false
+        isFullscreenHidden = false
+        introActive = false
+        crossPhase = .none
+        crossCooldown = 0
+        smoothedFloorY = Self.floor(at: x) + 2
+        window.alphaValue = 1
         awayUntil = nil
+        pendingSleep = false
+        perchLedge = nil
+        hoppingSurface = false
+        pressing = false
+        petting = false
+        pettedFor = 0
+        mouseStillFor = 0
+        desktopCheckIn = 0
+        lastMouse = NSEvent.mouseLocation
+        setAction(.stretch)
+        placeWindow(forceDisplay: true)
         window.orderFrontRegardless()
         startTicking()
-        setAction(.stretch)
         onAwayChange?()
+    }
+
+    private func setFullscreenHidden(_ hidden: Bool) {
+        guard isFullscreenHidden != hidden else { return }
+        isFullscreenHidden = hidden
+        if hidden {
+            pressing = false
+            petting = false
+            pettedFor = 0
+            perchLedge = nil
+            hoppingSurface = false
+            crossPhase = .none
+            particles.removeAll()
+            view.particles = []
+            catRect = .zero
+            window.orderOut(nil)
+        } else if !isAway {
+            placeWindow(forceDisplay: true)
+            window.orderFrontRegardless()
+        }
+    }
+
+    /// Queries visible on-screen windows (front-to-back) to detect fullscreen media/games
+    /// and collect unoccluded window top-edge ledges the cat can hop onto and leap between.
+    private func pollDesktopState() {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let screens = NSScreen.screens
+        guard let primaryHeight = screens.first?.frame.height else { return }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+
+        var detectedFullscreen = false
+        var detectedLedges: [WindowLedge] = []
+        var higherRects: [CGRect] = []
+        var checkedFront = false
+        let catW = baseSize.width * view.scale
+        let catH = baseSize.height * view.scale
+
+        for w in list {
+            guard let ownerPID = w[kCGWindowOwnerPID as String] as? pid_t,
+                  ownerPID != myPID,
+                  (w[kCGWindowLayer as String] as? Int ?? -1) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: Any],
+                  let qx = b["X"] as? Double, let qy = b["Y"] as? Double,
+                  let qw = b["Width"] as? Double, let qh = b["Height"] as? Double,
+                  qw >= 200, qh >= 120 else { continue }
+            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0.01 { continue }
+
+            let appMinY = primaryHeight - CGFloat(qy + qh)
+            let appTopY = primaryHeight - CGFloat(qy)
+            let rectX = CGFloat(qx)
+            let rectW = CGFloat(qw)
+            let rectH = CGFloat(qh)
+            let winRect = CGRect(x: rectX, y: appMinY, width: rectW, height: rectH)
+
+            // Frontmost normal window covering an entire display -> fullscreen.
+            if !checkedFront && ownerPID == frontPID {
+                checkedFront = true
+                if screens.contains(where: { s in
+                    rectW >= s.frame.width - 2 && rectH >= s.frame.height - 2
+                        && abs(rectX - s.frame.minX) <= 2 && abs(appMinY - s.frame.minY) <= 2
+                }) {
+                    detectedFullscreen = true
+                    break
+                }
+            }
+
+            if detectedLedges.count < 6 {
+                let midX = rectX + rectW / 2
+                let topProbeLeft = CGPoint(x: rectX + rectW * 0.25, y: appTopY - 4)
+                let topProbeMid  = CGPoint(x: midX, y: appTopY - 4)
+                let topProbeRight = CGPoint(x: rectX + rectW * 0.75, y: appTopY - 4)
+                let covered = higherRects.contains { r in
+                    r.contains(topProbeMid) && (r.contains(topProbeLeft) || r.contains(topProbeRight))
+                }
+                if !covered,
+                   let screen = screens.first(where: { midX >= $0.frame.minX && midX <= $0.frame.maxX }) ?? NSScreen.main {
+                    let hasHeadroom = appTopY + catH + 8 <= screen.frame.maxY - 24
+                    let aboveFloor = appTopY > screen.frame.minY + 70
+                    let wideEnough = rectW >= max(240, catW * 2.2)
+                    if hasHeadroom && aboveFloor && wideEnough {
+                        let winID = UInt32((w[kCGWindowNumber as String] as? Int) ?? 0)
+                        if winID != 0 {
+                            detectedLedges.append(WindowLedge(id: winID, minX: rectX, maxX: rectX + rectW, topY: appTopY))
+                        }
+                    }
+                }
+            }
+            higherRects.append(winRect)
+        }
+
+        if autoHideFullscreen {
+            setFullscreenHidden(detectedFullscreen)
+            if isBreakGuide {
+                bowls?.setFullscreenHidden(detectedFullscreen)
+                litterBox?.setFullscreenHidden(detectedFullscreen)
+                scratchingPost?.setFullscreenHidden(detectedFullscreen)
+                catHouse?.setFullscreenHidden(detectedFullscreen)
+                needsMonitor?.setFullscreenHidden(detectedFullscreen)
+            }
+        } else if isFullscreenHidden {
+            setFullscreenHidden(false)
+            if isBreakGuide {
+                bowls?.setFullscreenHidden(false)
+                litterBox?.setFullscreenHidden(false)
+                scratchingPost?.setFullscreenHidden(false)
+                catHouse?.setFullscreenHidden(false)
+                needsMonitor?.setFullscreenHidden(false)
+            }
+        }
+
+        visibleLedges = detectedFullscreen ? [] : detectedLedges
+
+        // Keep perched cat riding along if its window moved (even when another window gets focus),
+        // or hop down if its window vanished/became covered.
+        if let current = perchLedge {
+            if !walkOnWindows || detectedFullscreen {
+                hopDown()
+            } else if let fresh = visibleLedges.first(where: { $0.id == current.id }) {
+                perchLedge = fresh
+                let b = bounds
+                if b.hi >= b.lo { x = min(max(x, b.lo), b.hi) }
+            } else {
+                hopDown()
+            }
+        }
+    }
+
+    private func hopUp(to ledge: WindowLedge) {
+        let currentY = currentSurfaceY
+        perchLedge = ledge
+        perchUntil = clock + Double.random(in: 16...34)
+        let b = bounds
+        let targetX = min(max(x, b.lo), b.hi)
+        hopFromX = x
+        hopToX = targetX
+        hopFromY = currentY
+        hopToY = ledge.topY
+        hoppingSurface = true
+        pendingSleep = false
+        endSocial()
+        setAction(.jump)
+        jumpHeight = 70
+        jumpDuration = 0.55
+        facingLeft = targetX < x
+    }
+
+    private func hopDown() {
+        guard let ledge = perchLedge else { return }
+        let startY = ledge.topY
+        perchLedge = nil
+        perchCooldown = clock + Double.random(in: 14...28)
+        hopFromX = x
+        hopToX = x
+        hopFromY = startY
+        hopToY = Self.floor(at: x) + 2
+        hoppingSurface = true
+        setAction(.jump)
+        jumpHeight = 55
+        jumpDuration = 0.5
+    }
+
+    private static func screen(at x: CGFloat) -> NSScreen? {
+        let screens = NSScreen.screens
+        if let s = screens.first(where: { x >= $0.frame.minX && x <= $0.frame.maxX }) {
+            return s
+        }
+        return screens.min(by: { abs($0.frame.midX - x) < abs($1.frame.midX - x) })
+    }
+
+    private func currentScreenBounds(at x: CGFloat) -> (lo: CGFloat, hi: CGFloat) {
+        let half = window.frame.width / 2
+        let frame = Self.screen(at: x)?.frame ?? Self.world
+        return (min(frame.minX + half, frame.maxX - half),
+                max(frame.minX + half, frame.maxX - half))
+    }
+
+    private var currentSurfaceY: CGFloat {
+        if let ledge = perchLedge { return ledge.topY }
+        return smoothedFloorY ?? (Self.floor(at: x) + 2)
+    }
+
+    private func triggerBreakReminder(mouse: CGPoint) {
+        endSocial()
+        pendingSleep = false
+        facingLeft = mouse.x < x
+        breakNudgePlay = true
+        setAction(.stretch)
+        spawnParticle(.breakHint, label: "¿pausa?")
+        spawnParticle(.heart)
+    }
+
+    // MARK: particles
+
+    private func spawnParticle(_ kind: ParticleKind, label: String = "") {
+        let size = window.frame.size
+        let catH = baseSize.height * view.scale
+        let headOffsetX: CGFloat = (facingLeft ? -1 : 1) * min(size.width * 0.16, 18 * view.scale)
+        let startX = size.width / 2 + headOffsetX + CGFloat.random(in: -6...6)
+        let startY: CGFloat
+        let lifetime: TimeInterval
+        let pSize: CGFloat
+        let text: String
+
+        switch kind {
+        case .zzz:
+            startY = catH * 0.62
+            lifetime = 2.0
+            pSize = max(10, 14 * view.scale)
+            text = Bool.random() ? "z" : "Z"
+        case .heart:
+            startY = catH * 0.78
+            lifetime = 1.5
+            pSize = max(9, 13 * view.scale)
+            text = ""
+        case .breakHint:
+            startY = catH * 0.92
+            lifetime = 3.8
+            pSize = max(10, 11 * view.scale)
+            text = label.isEmpty ? "¿pausa?" : label
+        case .needFood, .needWater, .needLitter:
+            startY = catH * 0.92
+            lifetime = 3.2
+            pSize = max(10, 11 * view.scale)
+            text = label
+        case .crumb, .splash, .sand:
+            startY = catH * 0.20 + CGFloat.random(in: -3...6)
+            lifetime = 0.65
+            pSize = max(3, 5 * view.scale)
+            text = ""
+        }
+
+        let fxX: CGFloat
+        if kind == .crumb || kind == .splash || kind == .sand {
+            let frontX: CGFloat = (facingLeft ? -1 : 1) * min(size.width * 0.28, 34 * view.scale)
+            fxX = size.width / 2 + frontX + CGFloat.random(in: -8...8)
+        } else {
+            fxX = startX
+        }
+
+        particles.append(Particle(
+            kind: kind,
+            x: fxX,
+            y: startY,
+            driftPhase: CGFloat.random(in: 0 ... .pi * 2),
+            age: 0,
+            lifetime: lifetime,
+            size: pSize,
+            label: text
+        ))
+        if particles.count > 10 { particles.removeFirst(particles.count - 10) }
+    }
+
+    private func updateParticles(_ dt: TimeInterval) {
+        if action == .sleep {
+            zzzCooldown -= dt
+            if zzzCooldown <= 0 {
+                zzzCooldown = Double.random(in: 1.2...1.8)
+                spawnParticle(.zzz)
+            }
+        } else {
+            zzzCooldown = 0.6
+        }
+
+        if petting {
+            heartCooldown -= dt
+            if heartCooldown <= 0 {
+                heartCooldown = max(0.35, 0.75 - 0.35 * personality.affection)
+                spawnParticle(.heart)
+            }
+        } else {
+            heartCooldown = 0.25
+        }
+
+        guard !particles.isEmpty else { return }
+        for i in particles.indices.reversed() {
+            particles[i].age += dt
+            if particles[i].age >= particles[i].lifetime {
+                particles.remove(at: i)
+                continue
+            }
+            let kind = particles[i].kind
+            if kind == .crumb || kind == .splash || kind == .sand {
+                let u = CGFloat(particles[i].age / particles[i].lifetime)
+                // Little parabolic hop up and down like flying kibble, droplets, or sand grains!
+                let vy: CGFloat = (1 - 2 * u) * 58 * view.scale
+                let vx: CGFloat = cos(particles[i].driftPhase) * 26 * view.scale
+                particles[i].y += vy * CGFloat(dt)
+                particles[i].x += vx * CGFloat(dt)
+            } else {
+                let isPill = kind != .heart && kind != .zzz
+                let rise: CGFloat = isPill ? 11 : 22
+                particles[i].y += rise * CGFloat(dt)
+                if !isPill {
+                    particles[i].x += sin(CGFloat(particles[i].age) * 3.5 + particles[i].driftPhase) * 14 * CGFloat(dt)
+                }
+            }
+        }
     }
 
     /// Union of all screens, in global coordinates.
@@ -436,8 +2728,9 @@ final class CatPet: NSObject {
     /// taken from the union.
     static func floor(at x: CGFloat) -> CGFloat {
         let screens = NSScreen.screens
-        if let screen = screens.first(where: { x >= $0.frame.minX && x <= $0.frame.maxX }) {
-            return screen.frame.minY
+        let matching = screens.filter { x >= $0.frame.minX && x <= $0.frame.maxX }
+        if let lowest = matching.min(by: { $0.frame.minY < $1.frame.minY }) {
+            return lowest.frame.minY
         }
         return screens.min(by: { abs($0.frame.midX - x) < abs($1.frame.midX - x) })?.frame.minY ?? 0
     }
@@ -445,38 +2738,521 @@ final class CatPet: NSObject {
     // MARK: frame
 
     private func tick() {
-        let dt = 1.0 / 60.0
+        let now = ProcessInfo.processInfo.systemUptime
+        let rawDt = now - lastTickTime
+        lastTickTime = now
+        guard rawDt >= 0.001 else { return }
+        let dt = min(rawDt, 0.1)
+
         clock += dt
+        desktopCheckIn -= dt
+        if desktopCheckIn <= 0 {
+            desktopCheckIn = 0.4
+            pollDesktopState()
+        }
+        if isFullscreenHidden { return }
+
         let mouse = NSEvent.mouseLocation
         let moved = hypot(mouse.x - lastMouse.x, mouse.y - lastMouse.y)
         lastMouse = mouse
         mouseStillFor = moved > 1.5 ? 0 : mouseStillFor + dt
         cooldown = max(0, cooldown - dt)
+        glanceCooldown = max(0, glanceCooldown - dt)
+        crossCooldown = max(0, crossCooldown - dt)
 
-        // A darting cursor is worth chasing.
-        if moved / dt > 450 { dartUntil = clock + 1.5 }
+        // Pomodoro / gentle break nudge after continuous active work.
+        if isBreakGuide && breakMinutes > 0 {
+            if mouseStillFor < 45 {
+                activeWorkFor += dt
+                if activeWorkFor >= Double(breakMinutes * 60) {
+                    activeWorkFor = 0
+                    triggerBreakReminder(mouse: mouse)
+                }
+            } else if mouseStillFor >= 180 {
+                activeWorkFor = 0
+            }
+        }
+
+        // Handle startup emergence from the cozy cat house.
+        if introActive {
+            if introDelay > 0 {
+                introDelay -= dt
+                window.alphaValue = 0
+                return
+            }
+            introWalkTime += dt
+            let fadeIn = min(1, CGFloat(introWalkTime / 0.35))
+            window.alphaValue = fadeIn
+            direction = introDir
+            facingLeft = introDir < 0
+            setAction(.walk)
+            advanceClip(dt)
+            move(dt, mouse: mouse)
+            updateParticles(dt)
+            placeWindow()
+            if introWalkTime >= introWalkDuration {
+                introActive = false
+                window.alphaValue = 1
+                spawnParticle(.heart)
+                setAction(.stretch)
+                decisionIn = 2.5
+            }
+            return
+        }
+
+        // Evolve internal needs (dynamic pace) for Utility AI.
+        updateNeeds(dt)
+        updateNeedBubbles(dt)
+
+        // A darting cursor nearby occasionally catches an awake, bored cat's eye.
+        if moved / dt > 450 { dartUntil = clock + 1.2 }
 
         stroke(mouse, dt)
         advanceClip(dt)
         move(dt, mouse: mouse)
-        if cooldown == 0, !petting, clock < dartUntil, abs(aim(at: mouse).x - x) > 130 {
-            switch action {
-            case .idle, .walk, .trot, .sit, .play, .stalk, .zoom:
-                // Less chasing: most of the time the cursor isn't worth it.
-                // The cooldown is spent either way, or this rolls every frame.
-                cooldown = chaseCooldown
-                if Double.random(in: 0...1) < chaseChance { setAction(.chase) }
-            case .sleep:
-                // A napping cat mostly sleeps through it too.
-                cooldown = chaseCooldown
-                if Double.random(in: 0...1) < chaseChance { setAction(.stretch) }
-            default:
-                break
+        if goal != .none { goalStep(dt, mouse: mouse) }
+
+        // Only react to the cursor occasionally when awake, nearby, energetic, and bored.
+        // Never wake a sleeping cat just for moving the mouse, and don't break a bite mid-mount!
+        if cooldown == 0, goal == .none, social != .bite, !pendingSleep, !petting, !hoppingSurface,
+           action != .sleep, clock < dartUntil {
+            let distToCursor = abs(mouse.x - x)
+            if distToCursor < 420 && abs(aim(at: mouse).x - x) > 95 && energy > 30 && boredom > 20 {
+                switch action {
+                case .idle, .walk, .run, .trot, .sit, .play, .stalk, .zoom:
+                    cooldown = Double.random(in: 10...18)
+                    let chance = (0.08 + 0.24 * personality.curiosity * (boredom / 100.0)) * moodPlayBias
+                    if Double.random(in: 0...1) < chance {
+                        if isPerched {
+                            hopDown()
+                        } else {
+                            setAction(.chase)
+                        }
+                    }
+                default:
+                    break
+                }
             }
         }
         decide(dt, mouse: mouse)
         socialStep(dt)
+        stepMonitorCross(dt)
+        updateParticles(dt)
         placeWindow()
+    }
+
+    /// Time-of-day circadian bias: cats are naturally crepuscular (active mornings & evenings,
+    /// sleepier around midday and late at night).
+    private var circadianEnergyBias: Double {
+        let hour = Calendar.current.component(.hour, from: Date())
+        if (7...10).contains(hour) || (17...22).contains(hour) { return 0.20 }
+        if (13...16).contains(hour) || hour >= 23 || hour < 6 { return -0.25 }
+        return 0.0
+    }
+
+    private func updateNeeds(_ dt: TimeInterval) {
+        switch action {
+        case .sleep:
+            energy = min(100, energy + 0.65 * dt)
+            hunger = min(100, hunger + 0.015 * dt)
+            thirst = min(100, thirst + 0.018 * dt)
+            boredom = max(0, boredom - 0.30 * dt)
+        case .lounge:
+            // Resting awake (cat loaf): gently recovers a little energy without sleeping.
+            energy = min(100, energy + 0.16 * dt)
+            hunger = min(100, hunger + 0.028 * dt)
+            thirst = min(100, thirst + 0.034 * dt)
+            boredom = min(100, boredom + (petting ? -2.5 : 0.22) * dt)
+        case .run, .chase, .zoom, .jump, .roll, .pounce:
+            energy = max(0, energy - 1.10 * dt)
+            hunger = min(100, hunger + 0.068 * dt)
+            thirst = min(100, thirst + 0.082 * dt)
+            boredom = max(0, boredom - 3.0 * dt)
+        case .walk, .trot, .stalk:
+            energy = max(0, energy - 0.45 * dt)
+            hunger = min(100, hunger + 0.050 * dt)
+            thirst = min(100, thirst + 0.060 * dt)
+            boredom = min(100, boredom + 0.12 * dt)
+        case .play:
+            energy = max(0, energy - 0.65 * dt)
+            hunger = min(100, hunger + 0.055 * dt)
+            thirst = min(100, thirst + 0.065 * dt)
+            boredom = max(0, boredom - 2.6 * dt)
+        default:
+            energy = max(0, energy - 0.08 * dt)
+            hunger = min(100, hunger + 0.042 * dt)
+            thirst = min(100, thirst + 0.050 * dt)
+            boredom = min(100, boredom + (petting ? -2.5 : 0.55) * dt)
+        }
+        if petting || isPerched || social != .none {
+            boredom = max(0, boredom - 2.2 * dt)
+        }
+        if petting {
+            mood = min(100, mood + 1.6 * dt)
+        } else if social != .none && mood < 92 {
+            mood = min(92, mood + 0.18 * dt)
+        } else {
+            let dirtyLitter = (litterBox?.isVisible == true) && ((litterBox?.uses ?? 0) >= 3) && bladder >= 60
+            let neglected = hunger >= 78 || thirst >= 78 || dirtyLitter || boredom >= 85
+            if neglected {
+                mood = max(25, mood - 0.035 * dt)
+            } else if mood > 72 && action != .sleep {
+                mood = max(72, mood - 0.008 * dt)
+            }
+        }
+        bladder = min(100, bladder + (action == .sleep ? 0.012 : 0.028) * dt)
+        needsSaveIn -= dt
+        if needsSaveIn <= 0 {
+            needsSaveIn = 30
+            saveNeeds()
+        }
+    }
+
+    /// Shows a discreet, periodic thought bubble above the cat when hungry, thirsty, or needing a clean litter box.
+    private func updateNeedBubbles(_ dt: TimeInterval) {
+        needBubbleCooldown = max(0, needBubbleCooldown - dt)
+        guard needBubbleCooldown == 0 else { return }
+        guard !isAway && !isFullscreenHidden && !introActive && !petting && action != .sleep else { return }
+        guard goal == .none || goal == .begFood || goal == .begWater || goal == .begLitter else { return }
+        // Avoid stacking two pills on top of each other.
+        let hasPill = particles.contains { $0.kind != .heart && $0.kind != .zzz }
+        guard !hasPill else { return }
+
+        let dirtyLitter = (litterBox?.isVisible == true) && ((litterBox?.uses ?? 0) >= 3)
+        let foodEmpty = (bowls?.isVisible == true) && ((bowls?.foodLevel ?? 1) <= 0.04)
+        let waterEmpty = (bowls?.isVisible == true) && ((bowls?.waterLevel ?? 1) <= 0.04)
+
+        var chosen: (ParticleKind, String, Double)?
+        func consider(_ kind: ParticleKind, _ label: String, _ score: Double) {
+            if chosen == nil || score > chosen!.2 {
+                chosen = (kind, label, score)
+            }
+        }
+        if dirtyLitter && bladder >= 48 {
+            consider(.needLitter, "¿limpias?", bladder + 18)
+        }
+        if hunger >= 60 {
+            consider(.needFood, foodEmpty ? "¡comida!" : "hambre", hunger + (foodEmpty ? 12 : 0))
+        }
+        if thirst >= 60 {
+            consider(.needWater, waterEmpty ? "¡agua!" : "sed", thirst + (waterEmpty ? 12 : 0))
+        }
+        if !dirtyLitter && (litterBox?.isVisible == true) && bladder >= 68 {
+            consider(.needLitter, "arenero", bladder)
+        }
+
+        if let pick = chosen {
+            spawnParticle(pick.0, label: pick.1)
+            needBubbleCooldown = Double.random(in: 14...22)
+        } else {
+            needBubbleCooldown = 4.0
+        }
+    }
+
+    private func goalStep(_ dt: TimeInterval, mouse: CGPoint) {
+        if hoppingSurface { return }
+
+        switch goal {
+        case .goEat, .eating, .begFood, .goDrink, .drinking, .begWater:
+            guard let station = bowls, station.isVisible else {
+                goal = .none
+                return
+            }
+            switch goal {
+            case .goEat:
+                let bowlSpan = currentScreenBounds(at: station.foodRect.midX)
+                let targetX = min(max(station.foodEatX, bowlSpan.lo), bowlSpan.hi)
+                let dx = targetX - x
+                if abs(dx) > 18 {
+                    direction = dx < 0 ? -1 : 1
+                    facingLeft = direction < 0
+                    let fast = abs(dx) > 260 && energy > 35
+                    setAction(fast ? .trot : .walk)
+                    step(direction * (fast ? trotSpeed : walkSpeed) * speedScale * CGFloat(dt))
+                } else if station.foodLevel > 0.04 {
+                    facingLeft = false
+                    goal = .eating
+                    goalUntil = clock + 4.5
+                    goalFxIn = 0.15
+                    setAction(.eat)
+                    spawnParticle(.breakHint, label: "ñam")
+                } else {
+                    facingLeft = mouse.x < x
+                    goal = .begFood
+                    goalUntil = clock + 5.0
+                    setAction(.play)
+                    spawnParticle(.needFood, label: "¡comida!")
+                }
+
+            case .eating:
+                facingLeft = false
+                goalFxIn -= dt
+                if goalFxIn <= 0 {
+                    goalFxIn = 0.28
+                    spawnParticle(.crumb)
+                }
+                if clock >= goalUntil {
+                    if station.consumeFood(0.25) {
+                        hunger = max(0, hunger - 75)
+                        bladder = min(100, bladder + 30)
+                        energy = min(100, energy + 8)
+                        mood = min(100, mood + 10)
+                        spawnParticle(.heart)
+                        saveNeeds()
+                    }
+                    goal = .none
+                    setAction(.stretch)
+                    decisionIn = 3.0
+                }
+
+            case .begFood:
+                if station.foodLevel > 0.04 {
+                    goal = .goEat
+                } else if clock >= goalUntil {
+                    mood = max(25, mood - 3)
+                    begCooldown = clock + 50
+                    goal = .none
+                    setAction(.sit)
+                    decisionIn = 4.0
+                }
+
+            case .goDrink:
+                let bowlSpan = currentScreenBounds(at: station.waterRect.midX)
+                let targetX = min(max(station.waterDrinkX, bowlSpan.lo), bowlSpan.hi)
+                let dx = targetX - x
+                if abs(dx) > 18 {
+                    direction = dx < 0 ? -1 : 1
+                    facingLeft = direction < 0
+                    let fast = abs(dx) > 260 && energy > 35
+                    setAction(fast ? .trot : .walk)
+                    step(direction * (fast ? trotSpeed : walkSpeed) * speedScale * CGFloat(dt))
+                } else if station.waterLevel > 0.04 {
+                    facingLeft = false
+                    goal = .drinking
+                    goalUntil = clock + 3.8
+                    goalFxIn = 0.15
+                    setAction(.drink)
+                    spawnParticle(.breakHint, label: "glup")
+                } else {
+                    facingLeft = mouse.x < x
+                    goal = .begWater
+                    goalUntil = clock + 5.0
+                    setAction(.play)
+                    spawnParticle(.needWater, label: "¡agua!")
+                }
+
+            case .drinking:
+                facingLeft = false
+                goalFxIn -= dt
+                if goalFxIn <= 0 {
+                    goalFxIn = 0.26
+                    spawnParticle(.splash)
+                }
+                if clock >= goalUntil {
+                    if station.consumeWater(0.20) {
+                        thirst = max(0, thirst - 80)
+                        bladder = min(100, bladder + 36)
+                        mood = min(100, mood + 6)
+                        spawnParticle(.heart)
+                        saveNeeds()
+                    }
+                    goal = .none
+                    setAction(.idle)
+                    decisionIn = 2.5
+                }
+
+            case .begWater:
+                if station.waterLevel > 0.04 {
+                    goal = .goDrink
+                } else if clock >= goalUntil {
+                    mood = max(25, mood - 3)
+                    begCooldown = clock + 50
+                    goal = .none
+                    setAction(.sit)
+                    decisionIn = 4.0
+                }
+            default:
+                break
+            }
+
+        case .goLitter, .usingLitter, .begLitter:
+            guard let box = litterBox, box.isVisible else {
+                goal = .none
+                return
+            }
+            switch goal {
+            case .goLitter:
+                let boxSpan = currentScreenBounds(at: box.boxRect.midX)
+                let targetX = min(max(box.useX, boxSpan.lo), boxSpan.hi)
+                let dx = targetX - x
+                if abs(dx) > 18 {
+                    direction = dx < 0 ? -1 : 1
+                    facingLeft = direction < 0
+                    let fast = abs(dx) > 260 && energy > 35
+                    setAction(fast ? .trot : .walk)
+                    step(direction * (fast ? trotSpeed : walkSpeed) * speedScale * CGFloat(dt))
+                } else if box.uses < 3 {
+                    facingLeft = false
+                    goal = .usingLitter
+                    goalUntil = clock + 4.8
+                    litterStage = 0
+                    goalFxIn = 0.12
+                    setAction(.dig)
+                    spawnParticle(.breakHint, label: "rasca...")
+                } else {
+                    facingLeft = mouse.x < x
+                    goal = .begLitter
+                    goalUntil = clock + 5.0
+                    setAction(.sit)
+                    spawnParticle(.needLitter, label: "¿limpias?")
+                }
+
+            case .usingLitter:
+                facingLeft = false
+                let remaining = goalUntil - clock
+                // 3 realistic feline stages: dig (0..1.5s) -> squat (1.5..3.2s) -> cover/bury (3.2..4.8s)
+                if remaining > 3.3 {
+                    setAction(.dig)
+                    goalFxIn -= dt
+                    if goalFxIn <= 0 {
+                        goalFxIn = 0.18
+                        spawnParticle(.sand)
+                    }
+                } else if remaining > 1.6 {
+                    if litterStage < 1 {
+                        litterStage = 1
+                        setAction(.lounge)
+                    }
+                } else {
+                    if litterStage < 2 {
+                        litterStage = 2
+                        setAction(.dig)
+                        spawnParticle(.breakHint, label: "tapando...")
+                    }
+                    goalFxIn -= dt
+                    if goalFxIn <= 0 {
+                        goalFxIn = 0.16
+                        spawnParticle(.sand)
+                    }
+                }
+                if clock >= goalUntil {
+                    if box.recordUse() {
+                        bladder = 0
+                        mood = min(100, mood + 6)
+                        spawnParticle(.heart)
+                        saveNeeds()
+                    }
+                    goal = .none
+                    setAction(.stretch)
+                    decisionIn = 3.0
+                }
+
+            case .begLitter:
+                if box.uses < 3 {
+                    goal = .goLitter
+                } else if clock >= goalUntil {
+                    mood = max(25, mood - 3)
+                    litterBegCooldown = clock + 45
+                    goal = .none
+                    setAction(.idle)
+                    decisionIn = 4.0
+                }
+            default:
+                break
+            }
+
+        case .goScratch, .scratching:
+            guard let post = scratchingPost, post.isVisible else {
+                goal = .none
+                return
+            }
+            switch goal {
+            case .goScratch:
+                let postSpan = currentScreenBounds(at: post.postRect.midX)
+                let targetX = min(max(post.scratchX, postSpan.lo), postSpan.hi)
+                let dx = targetX - x
+                if abs(dx) > 18 {
+                    direction = dx < 0 ? -1 : 1
+                    facingLeft = direction < 0
+                    let fast = abs(dx) > 260 && energy > 35
+                    setAction(fast ? .trot : .walk)
+                    step(direction * (fast ? trotSpeed : walkSpeed) * speedScale * CGFloat(dt))
+                } else {
+                    facingLeft = false
+                    goal = .scratching
+                    goalUntil = clock + 4.5
+                    scratchPulseIn = 0
+                    setAction(.play)
+                    post.jiggle(withSpark: true)
+                    spawnParticle(.breakHint, label: "¡shhhk!")
+                }
+
+            case .scratching:
+                facingLeft = false
+                scratchPulseIn -= dt
+                if scratchPulseIn <= 0 {
+                    scratchPulseIn = 0.65
+                    post.jiggle(withSpark: true)
+                }
+                if clock >= goalUntil {
+                    boredom = max(0, boredom - 55)
+                    mood = min(100, mood + 8)
+                    scratchCooldown = clock + 45
+                    spawnParticle(.heart)
+                    saveNeeds()
+                    goal = .none
+                    setAction(.stretch)
+                    decisionIn = 3.0
+                }
+            default:
+                break
+            }
+
+        case .goSleepInHouse, .sleepingInHouse:
+            guard let house = catHouse, house.isVisible else {
+                if inHouse { exitHouse(withWakeCheck: false) }
+                else { goal = .none }
+                return
+            }
+            if goal == .goSleepInHouse {
+                let hSpan = currentScreenBounds(at: house.houseRect.midX)
+                let targetX = min(max(house.doorwayX, hSpan.lo), hSpan.hi)
+                let dx = targetX - x
+                if abs(dx) > 18 {
+                    direction = dx < 0 ? -1 : 1
+                    facingLeft = direction < 0
+                    let fast = abs(dx) > 260 && energy > 20
+                    setAction(fast ? .trot : .walk)
+                    step(direction * (fast ? trotSpeed : walkSpeed) * speedScale * CGFloat(dt))
+                } else if !house.isOccupied {
+                    inHouse = true
+                    house.setOccupied(true)
+                    goal = .sleepingInHouse
+                    setAction(.sleep)
+                    particles.removeAll()
+                    view.particles = []
+                    catRect = .zero
+                    window.alphaValue = 0
+                } else {
+                    // House got taken while walking over: curl up on the floor nearby instead.
+                    goal = .none
+                    sleepTargetX = pickSleepSpot()
+                    pendingSleep = true
+                    direction = sleepTargetX < x ? -1 : 1
+                    setAction(.walk)
+                }
+            } else {
+                // Cozy bonus rest while napping inside the cat house.
+                energy = min(100, energy + 0.18 * dt)
+                window.alphaValue = 0
+                if energy >= wakeEnergyTarget {
+                    exitHouse(withWakeCheck: true)
+                }
+            }
+
+        case .none:
+            break
+        }
     }
 
     /// Where this cat wants to be: the cursor, nudged so two cats don't pile up
@@ -502,21 +3278,21 @@ final class CatPet: NSObject {
            hypot(mouse.x - pressPoint.x, mouse.y - pressPoint.y) < 60 {
             petting = true
             pettedFor = 0
+            goal = .none
             endSocial()                    // a stroke comes before the other cat
             setAction(.sit)
         }
         if petting {
             pettedFor += dt
-            if pettedFor > 6, action == .sit { setAction(.sleep) }
+            if pettedFor > effectivePettingSleep, action == .sit { setAction(.sleep) }
         }
     }
 
     private func advanceClip(_ dt: TimeInterval) {
         clipTime += dt
-        let frameDuration = 1.0 / clip.fps
         let count = clip.intro.count + clip.cols.count
-        while clipTime >= frameDuration {
-            clipTime -= frameDuration
+        while clipTime >= frameDuration(framePos) {
+            clipTime -= frameDuration(framePos)
             framePos += 1
             if framePos >= count {
                 if clip.loops {
@@ -530,19 +3306,55 @@ final class CatPet: NSObject {
         }
         if fade < 1 {
             fade = min(1, fade + CGFloat(dt) / CGFloat(fadeDuration))
+            view.fade = fade
+            if fade >= 1 {
+                view.previous = nil
+            }
         }
         view.current = currentImage
-        view.needsDisplay = true
+    }
+
+    /// How long the frame on screen stays there.
+    private func frameDuration(_ pos: Int) -> TimeInterval {
+        if pos < clip.holds.count { return clip.holds[pos] }
+        return 1.0 / clip.fps
     }
 
     private var currentImage: CGImage? {
-        let col = framePos < clip.intro.count ? clip.intro[framePos] : clip.cols[framePos - clip.intro.count]
+        let col: Int
+        if framePos < clip.intro.count {
+            col = clip.intro[framePos]
+        } else {
+            let idx = min(framePos - clip.intro.count, clip.cols.count - 1)
+            col = clip.cols[idx]
+        }
         return frames["r\(clip.row)c\(col)"]
     }
 
     private func endOfClip() {
         switch action {
-        case .pounce, .jump, .stretch: setAction(.idle)
+        // Jump ends in `move` once the arc lands, so longer jumps (leapfrog) aren't cut short mid-air.
+        case .stretch:
+            if breakNudgePlay {
+                breakNudgePlay = false
+                setAction(.play)
+                decisionIn = 2.4
+            } else if postWakeCheck {
+                postWakeCheck = false
+                if let post = scratchingPost, post.isVisible, clock >= scratchCooldown,
+                   Double.random(in: 0...1) < 0.55 {
+                    if isPerched { hopDown() }
+                    goal = .goScratch
+                    decisionIn = 1.0
+                } else {
+                    setAction(.idle)
+                    decisionIn = 0.6
+                }
+            } else {
+                setAction(.idle)
+            }
+        case .pounce:
+            setAction(.idle)
         default: break
         }
     }
@@ -551,18 +3363,28 @@ final class CatPet: NSObject {
 
     private func move(_ dt: TimeInterval, mouse: CGPoint) {
         jumpOffset = 0                   // set again by the actions that leave the ground
+        let spd = speedScale
         switch action {
         case .walk:
             facingLeft = direction < 0
-            step(direction * walkSpeed * CGFloat(dt))
+            let stepPhase = Double(framePos) + clipTime * clip.fps
+            jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 2.5 * view.scale
+            if goal == .none && social == .none {
+                step(direction * walkSpeed * spd * CGFloat(dt))
+            }
         case .trot:
             facingLeft = direction < 0
-            step(direction * trotSpeed * CGFloat(dt))
+            let stepPhase = Double(framePos) + clipTime * clip.fps
+            jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 4.0 * view.scale
+            if goal == .none && social == .none {
+                step(direction * trotSpeed * spd * CGFloat(dt))
+            }
         case .stalk:
+            if goal == .eating || goal == .drinking { break }
             // Creep along low, then spring.
             facingLeft = direction < 0
-            step(direction * stalkSpeed * CGFloat(dt))
-            if clock >= stalkUntil { startPounce(speed: pounceSpeed) }
+            step(direction * stalkSpeed * spd * CGFloat(dt))
+            if clock >= stalkUntil { startPounce(speed: pounceSpeed * spd) }
         case .zoom:
             // Zoomies: sprint about, doubling back at random, bouncing along.
             zoomFlipIn -= dt
@@ -571,8 +3393,8 @@ final class CatPet: NSObject {
                 zoomFlipIn = Double.random(in: 0.35...1.1)
             }
             facingLeft = direction < 0
-            jumpOffset = abs(sin(clock * 13)) * 16
-            step(direction * runSpeed * 1.6 * CGFloat(dt))
+            jumpOffset = abs(sin(clock * 13)) * 16 * view.scale
+            step(direction * runSpeed * 1.35 * spd * CGFloat(dt))
         case .roll:
             // A barrel roll: the leap, with the whole cat turning right over.
             jumpT += dt
@@ -587,17 +3409,19 @@ final class CatPet: NSObject {
             }
         case .run:
             facingLeft = direction < 0
-            step(direction * runSpeed * CGFloat(dt))
+            if goal == .none && social == .none {
+                step(direction * runSpeed * spd * CGFloat(dt))
+            }
         case .chase:
             let target = aim(at: mouse)
             // The cursor can sit past the end of the cat's stretch of screen:
-            // chase the closest point on it, so the cat never runs in circles.
-            let b = bounds
-            let dx = min(max(target.x, b.lo), b.hi) - x
+            // chase the closest point on it, so the cat never runs in circles or against a seam.
+            let chaseBounds = (Self.screen(at: mouse.x) == Self.screen(at: x)) ? currentScreenBounds(at: x) : bounds
+            let dx = min(max(target.x, chaseBounds.lo), chaseBounds.hi) - x
             if abs(dx) > 26 {
                 direction = dx < 0 ? -1 : 1
                 facingLeft = direction < 0
-                step(direction * runSpeed * CGFloat(dt))
+                step(direction * runSpeed * spd * CGFloat(dt))
             } else if target.y > Self.floor(at: x) + 70 {
                 // The cursor is up in the air: pounce at it.
                 setAction(.jump)
@@ -611,15 +3435,34 @@ final class CatPet: NSObject {
             jumpT += dt
             let t = min(1, jumpT / jumpDuration)
             jumpOffset = jumpHeight * CGFloat(4 * t * (1 - t))
-            if jumpVX != 0 { step(jumpVX * CGFloat(dt)) }
-            if t >= 1 { setAction(.idle) }
+            if hoppingSurface {
+                x = hopFromX + (hopToX - hopFromX) * CGFloat(t)
+            } else if jumpVX != 0 {
+                step(jumpVX * CGFloat(dt))
+            }
+            if t >= 1 {
+                hoppingSurface = false
+                setAction(.idle)
+            }
         default:
             break
         }
 
-        // Turn to face the cursor when standing still.
-        if action == .idle || action == .sit || action == .sleep {
-            if mouse.x < x - 12 { facingLeft = true } else if mouse.x > x + 12 { facingLeft = false }
+        // Occasional, unhurried glance only when the cursor actually moves right next to the cat
+        // (both horizontally and vertically), with a cooldown so it never flips like a weathervane.
+        if goal == .none && !petting && social == .none && glanceCooldown == 0
+            && (action == .idle || action == .sit || action == .lounge) && mouseStillFor < 0.25 {
+            let catCenterY = currentSurfaceY + baseSize.height * view.scale * 0.5
+            let dx = mouse.x - x
+            let dy = mouse.y - catCenterY
+            let wantLeft = dx < 0
+            if hypot(dx, dy) < 150 && abs(dx) > 36 && wantLeft != facingLeft {
+                glanceCooldown = Double.random(in: 5.0...8.5)
+                let glanceChance = min(0.85, (0.25 + 0.35 * personality.curiosity) * moodPlayBias)
+                if Double.random(in: 0...1) < glanceChance {
+                    facingLeft = wantLeft
+                }
+            }
         }
     }
 
@@ -631,14 +3474,67 @@ final class CatPet: NSObject {
         lunge = direction * speed
     }
 
+    private func stepMonitorCross(_ dt: TimeInterval) {
+        let dur: TimeInterval = 0.16
+        switch crossPhase {
+        case .fadingOut:
+            crossTime += dt
+            window.alphaValue = max(0, CGFloat(1 - crossTime / dur))
+            if crossTime >= dur {
+                window.alphaValue = 0
+                x = crossTargetX
+                smoothedFloorY = Self.floor(at: x) + 2
+                // Move window onto the destination display while invisible so
+                // macOS separate-Spaces clipping & Retina->1x backing switch happen invisibly.
+                placeWindow(forceDisplay: true)
+                crossPhase = .fadingIn
+                crossTime = 0
+            }
+        case .fadingIn:
+            crossTime += dt
+            window.alphaValue = min(1, CGFloat(crossTime / dur))
+            if crossTime >= dur {
+                window.alphaValue = 1
+                crossPhase = .none
+                crossCooldown = 2.2
+            }
+        case .none:
+            let targetFloor = Self.floor(at: x) + 2
+            if let cur = smoothedFloorY {
+                let diff = targetFloor - cur
+                smoothedFloorY = abs(diff) < 0.5 ? targetFloor : cur + diff * CGFloat(min(1, dt * 14.0))
+            } else {
+                smoothedFloorY = targetFloor
+            }
+            if !introActive && !inHouse && window.alphaValue < 1 {
+                window.alphaValue = 1
+            }
+        }
+    }
+
     private func step(_ delta: CGFloat) {
+        if crossPhase == .fadingOut { return }
         let b = bounds
         let span = b.hi - b.lo
         guard span > 1 else { return }
+        let oldX = x
         x += delta
 
+        if crossPhase == .fadingIn {
+            let half = window.frame.width / 2
+            let loS = min(crossScreenMinX + half, crossScreenMaxX - half)
+            let hiS = max(crossScreenMinX + half, crossScreenMaxX - half)
+            x = min(max(x, loS), hiS)
+            return
+        }
+
         if pendingSleep {
-            // Trotting off to bed: stop at the edge instead of wrapping round.
+            // Trotting off to bed: stop at the corner of the current display (or window).
+            if (direction >= 0 && x >= sleepTargetX) || (direction < 0 && x <= sleepTargetX) {
+                x = min(max(sleepTargetX, b.lo), b.hi)
+                startSleeping()
+                return
+            }
             if x < b.lo {
                 x = b.lo
                 startSleeping()
@@ -649,20 +3545,87 @@ final class CatPet: NSObject {
             return
         }
 
-        // Run off one edge and come back in on the other, like an endless
-        // runner: 49, 50, -50, -49...
+        // Clean edge-to-edge transition across internal seams between monitors:
+        // fade out cleanly at the inner edge of the current screen, hop invisibly onto
+        // the adjacent screen at its exact floor height & scale, and fade back in.
+        if !isPerched && !hoppingSurface && action != .jump && action != .roll,
+           let cur = Self.screen(at: oldX) {
+            let half = window.frame.width / 2
+            let screens = NSScreen.screens
+            let goingRightSeam = delta > 0 && x > cur.frame.maxX - half
+            let goingLeftSeam = delta < 0 && x < cur.frame.minX + half
+            if goingRightSeam || goingLeftSeam {
+                let next = goingRightSeam
+                    ? screens.first(where: { $0 != cur && abs($0.frame.minX - cur.frame.maxX) <= 6 })
+                    : screens.first(where: { $0 != cur && abs($0.frame.maxX - cur.frame.minX) <= 6 })
+                if let next {
+                    // Never cross away from a goal or chase target that is already on the current monitor.
+                    var targetOnCurrentScreen = false
+                    if (goal == .goEat || goal == .goDrink), let station = bowls {
+                        let gx = goal == .goEat ? station.foodRect.midX : station.waterRect.midX
+                        if Self.screen(at: gx) == cur { targetOnCurrentScreen = true }
+                    } else if goal == .goLitter, let box = litterBox {
+                        if Self.screen(at: box.boxRect.midX) == cur { targetOnCurrentScreen = true }
+                    } else if goal == .goScratch, let post = scratchingPost {
+                        if Self.screen(at: post.postRect.midX) == cur { targetOnCurrentScreen = true }
+                    } else if goal == .goSleepInHouse, let house = catHouse {
+                        if Self.screen(at: house.houseRect.midX) == cur { targetOnCurrentScreen = true }
+                    } else if action == .chase {
+                        if Self.screen(at: lastMouse.x) == cur { targetOnCurrentScreen = true }
+                    }
+
+                    let edgeX = goingRightSeam ? (cur.frame.maxX - half) : (cur.frame.minX + half)
+                    if targetOnCurrentScreen {
+                        x = edgeX
+                        return
+                    }
+                    if crossCooldown > 0 {
+                        // Hold inside current monitor during cooldown so it never ping-pongs across the seam.
+                        x = edgeX
+                        if goal == .none && social == .none && action != .chase {
+                            direction = goingRightSeam ? -1 : 1
+                        }
+                        return
+                    }
+                    let nextLo = min(next.frame.minX + half, next.frame.maxX - half)
+                    let nextHi = max(next.frame.minX + half, next.frame.maxX - half)
+                    x = edgeX
+                    crossPhase = .fadingOut
+                    crossTime = 0
+                    crossTargetX = goingRightSeam
+                        ? min(nextHi, nextLo + 14)
+                        : max(nextLo, nextHi - 14)
+                    crossScreenMinX = next.frame.minX
+                    crossScreenMaxX = next.frame.maxX
+                    return
+                }
+            }
+        }
+
+        // Solid outer walls: turn around at the edges of the desktop (or window)
+        // instead of teleporting from the far right monitor to the far left one.
         if x > b.hi {
-            x -= span
+            x = b.hi
+            direction = -1
+            lunge = 0
+            jumpVX = 0
         } else if x < b.lo {
-            x += span
+            x = b.lo
+            direction = 1
+            lunge = 0
+            jumpVX = 0
         }
     }
 
-    /// The stretch of screen the cat can walk on: the whole desktop, minus
-    /// half a cat at each end so it never hangs off the edge.
+    /// The stretch the cat can walk on: either the active window's top edge
+    /// when perched, or the whole desktop minus half a cat at each end.
     private var bounds: (lo: CGFloat, hi: CGFloat) {
-        let world = Self.world
         let half = window.frame.width / 2
+        if let ledge = perchLedge {
+            return (min(ledge.minX + half, ledge.maxX - half),
+                    max(ledge.minX + half, ledge.maxX - half))
+        }
+        let world = Self.world
         return (min(world.minX + half, world.maxX - half),
                 max(world.minX + half, world.maxX - half))
     }
@@ -672,94 +3635,253 @@ final class CatPet: NSObject {
     private func decide(_ dt: TimeInterval, mouse: CGPoint) {
         decisionIn -= dt
         guard decisionIn <= 0 else { return }
-        decisionIn = Double.random(in: 2.5...6.5)
+        let loWait = max(2.2, 3.8 - personality.energy * 1.1)
+        let hiWait = max(5.0, 8.0 - personality.energy * 1.6)
+        decisionIn = Double.random(in: loWait...hiWait)
 
-        if social != .none || petting { return }      // busy with the other cat, or being stroked
+        if social != .none || petting || hoppingSurface || goal != .none || crossPhase != .none { return }
 
+        // Real autonomous naps: moving the mouse does NOT wake the cat!
+        // It wakes naturally once rested (or if clicked / bowl refilled while hungry).
         if action == .sleep {
-            if mouseStillFor < 1.0 {
+            if energy >= wakeEnergyTarget {
                 pendingSleep = false
+                postWakeCheck = true
                 setAction(.stretch)
             }
             return
         }
-        // Don't interrupt a chase or a one-shot animation.
+        // Don't interrupt a chase, a one-shot animation, or trotting off to bed.
         if action == .chase || action == .pounce || action == .jump
-            || action == .stretch || action == .roll { return }
+            || action == .stretch || action == .roll || pendingSleep { return }
 
-        // Drowsy: trot off to the edge and curl up on the taskbar.
-        if mouseStillFor > 16, Double.random(in: 0...1) < 0.5 {
-            pendingSleep = true
-            direction = 1                    // trot off towards the right edge
-            let far = Self.world.maxX - x > 300
-            setAction(far ? .run : .walk)
+        // Finished hanging out on top of a window: hop back down to the floor.
+        if isPerched && clock >= perchUntil {
+            hopDown()
             return
         }
 
-        // Two cats on screen: say hello, play, or tag along.
+        // Utility AI: check real internal needs first!
+        let circadian = circadianEnergyBias
+
+        // 1. Litter Box, Hunger & Thirst -> walk to the litter box (left) or bowls (right) on its own.
+        if let box = litterBox, box.isVisible {
+            let canBegLitter = clock >= litterBegCooldown
+            if bladder >= 68 && (box.uses < 3 || canBegLitter) {
+                if isPerched { hopDown() }
+                goal = .goLitter
+                return
+            }
+        }
+        if let station = bowls, station.isVisible {
+            let canBeg = clock >= begCooldown
+            let wantsFood = hunger >= 68 && (station.foodLevel > 0.04 || canBeg)
+            let wantsWater = thirst >= 68 && (station.waterLevel > 0.04 || canBeg)
+            if wantsFood || wantsWater {
+                let pickFood = wantsFood && (!wantsWater || hunger >= thirst)
+                if isPerched { hopDown() }
+                goal = pickFood ? .goEat : .goDrink
+                return
+            }
+        }
+
+        // 2. Tiredness -> probabilistically head to the cozy cat house or pick a non-overlapping floor/window spot.
+        let sleepTrigger = 26.0 + 18.0 * personality.laziness - circadian * 14.0
+        if energy < sleepTrigger {
+            wakeEnergyTarget = min(98, 86.0 + 10.0 * personality.laziness + Double.random(in: -4...6))
+            if let house = catHouse, house.isVisible, !house.isOccupied, partner?.goal != .goSleepInHouse {
+                let houseChance = 0.45 + 0.25 * personality.laziness
+                if Double.random(in: 0...1) < houseChance {
+                    if isPerched { hopDown() }
+                    goal = .goSleepInHouse
+                    return
+                }
+            }
+            if isPerched {
+                startSleeping()
+            } else {
+                sleepTargetX = pickSleepSpot()
+                pendingSleep = true
+                direction = sleepTargetX < x ? -1 : 1
+                let far = abs(sleepTargetX - x) > 320 && energy > 15
+                setAction(far ? .trot : .walk)
+            }
+            return
+        }
+
+        // 2.5. Bored cat heads over to the scratching post on its own!
+        if let post = scratchingPost, post.isVisible,
+           boredom >= 58 && energy > 32 && clock >= scratchCooldown {
+            if isPerched { hopDown() }
+            goal = .goScratch
+            return
+        }
+
+        // 3. Curious cats hop onto visible windows or leap directly from one window to another!
+        if walkOnWindows && energy > 38 {
+            if let current = perchLedge {
+                // Already perched: look for another visible window on the same display within leap reach.
+                let curScreen = Self.screen(at: x)
+                let candidates = visibleLedges.filter { other in
+                    guard other.id != current.id else { return false }
+                    let mid = (other.minX + other.maxX) / 2
+                    guard Self.screen(at: mid) == curScreen else { return false }
+                    let clampedX = min(max(x, other.minX), other.maxX)
+                    return abs(clampedX - x) <= 340 && abs(other.topY - current.topY) <= 260
+                }
+                let leapChance = 0.22 + 0.28 * personality.curiosity
+                if let nextLedge = candidates.randomElement(), Double.random(in: 0...1) < leapChance {
+                    hopUp(to: nextLedge)
+                    return
+                }
+            } else if clock >= perchCooldown {
+                let curScreen = Self.screen(at: x)
+                let candidates = visibleLedges.filter { ledge in
+                    let mid = (ledge.minX + ledge.maxX) / 2
+                    return Self.screen(at: mid) == curScreen && x >= ledge.minX - 280 && x <= ledge.maxX + 280
+                }
+                let perchChance = 0.10 + 0.22 * personality.curiosity + 0.10 * (boredom / 100.0)
+                if let ledge = candidates.randomElement(), Double.random(in: 0...1) < perchChance {
+                    hopUp(to: ledge)
+                    return
+                }
+            }
+        }
+
+        // 4. Two cats on screen: say hello, play, or curl up together.
         if let other = partner, cooldown == 0, clock >= socialCooldown, isFree {
-            if other.action == .sleep, !other.isAway, Double.random(in: 0...1) < 0.4 {
-                // The other cat is having a nap: go and curl up beside it.
+            if other.action == .sleep, !other.isAway, !other.isPerched, energy < 65,
+               Double.random(in: 0...1) < 0.25 + 0.30 * personality.affection {
                 join(.cuddle, chaser: true, for: Double.random(in: 20...40))
                 return
             }
-            if other.isFree, Double.random(in: 0...1) < socialChance {
+            let effectiveSocial = min(0.92, (0.35 + 0.35 * ((personality.energy + personality.affection) / 2)) * max(0.45, moodPlayBias))
+            if other.isFree && energy > 35 && Double.random(in: 0...1) < effectiveSocial {
                 startSocial(with: other)
                 return
             }
         }
 
-        // Otherwise, pot about.
-        switch Double.random(in: 0...1) {
-        case ..<0.30: setAction(.idle)
-        case ..<0.52: setAction(.walk); direction = Bool.random() ? 1 : -1
-        case ..<0.62: setAction(.trot); direction = Bool.random() ? 1 : -1
-        case ..<0.74: setAction(.sit)
-        case ..<0.82: setAction(.play)
-        case ..<0.88: setAction(.stretch)
-        case ..<0.94: zoomFlipIn = Double.random(in: 0.4...1.0); setAction(.zoom)
-        default:
-            // Stalk towards the cursor if it is anywhere near, otherwise at nothing.
-            direction = abs(mouse.x - x) < 600 ? (mouse.x < x ? -1 : 1) : (Bool.random() ? 1 : -1)
-            stalkUntil = clock + Double.random(in: 1.5...3)
-            setAction(.stalk)
+        // 5. Autonomous utility-weighted free roam (driven by energy, boredom, mood, circadian rhythm & personality).
+        let energyFactor = energy / 100.0
+        let boreFactor = boredom / 100.0
+        let activeBoost = max(0.3, energyFactor + circadian)
+        let playMood = moodPlayBias
+        let sulkBoost = mood < 45 ? (1.0 + (45.0 - mood) / 20.0 * 0.65) : 1.0
+        let wIdle    = (0.22 + 0.24 * personality.laziness + 0.18 * (1 - energyFactor)) * sulkBoost
+        let wWalk    = (0.18 + 0.14 * personality.energy) * activeBoost
+        let wTrot    = (0.04 + 0.10 * personality.energy) * activeBoost * playMood
+        let wRun     = (isPerched || energy < 55) ? 0.0 : (0.03 + 0.08 * personality.energy) * activeBoost * playMood
+        let wSit     = (0.12 + 0.16 * personality.laziness + 0.12 * (1 - energyFactor)) * sulkBoost
+        let wLounge  = (0.12 + 0.22 * personality.laziness + 0.18 * (1 - energyFactor)) * sulkBoost
+        let wPlay    = (0.04 + 0.10 * personality.energy + 0.12 * boreFactor) * energyFactor * playMood
+        let wStretch = 0.06 + 0.05 * personality.laziness
+        let wZoom    = (isPerched || energy < 55) ? 0.0 : (0.01 + 0.09 * personality.energy * boreFactor) * playMood
+        let wStalk   = (0.02 + 0.08 * personality.curiosity * boreFactor) * energyFactor * max(0.6, playMood)
+        let total = wIdle + wWalk + wTrot + wRun + wSit + wLounge + wPlay + wStretch + wZoom + wStalk
+        var r = Double.random(in: 0..<total)
+
+        if r < wIdle {
+            if Double.random(in: 0...1) < 0.25 { facingLeft.toggle(); glanceCooldown = Double.random(in: 3.5...6.0) }
+            setAction(.idle); return
+        }; r -= wIdle
+        if r < wWalk { setAction(.walk); direction = Bool.random() ? 1 : -1; return }; r -= wWalk
+        if r < wTrot { setAction(.trot); direction = Bool.random() ? 1 : -1; return }; r -= wTrot
+        if r < wRun {
+            setAction(.run)
+            direction = Bool.random() ? 1 : -1
+            decisionIn = Double.random(in: 1.8...3.4)
+            return
+        }; r -= wRun
+        if r < wSit {
+            if Double.random(in: 0...1) < 0.25 { facingLeft.toggle(); glanceCooldown = Double.random(in: 3.5...6.0) }
+            setAction(.sit); return
+        }; r -= wSit
+        if r < wLounge {
+            if Double.random(in: 0...1) < 0.25 { facingLeft.toggle(); glanceCooldown = Double.random(in: 3.5...6.0) }
+            setAction(.lounge)
+            decisionIn = Double.random(in: 6.5...14.0)
+            return
+        }; r -= wLounge
+        if r < wPlay {
+            if mood >= 82 && Double.random(in: 0...1) < 0.35 { spawnParticle(.heart) }
+            setAction(.play); return
+        }; r -= wPlay
+        if r < wStretch { setAction(.stretch); return }; r -= wStretch
+        if r < wZoom {
+            if mood >= 82 && Double.random(in: 0...1) < 0.35 { spawnParticle(.heart) }
+            zoomFlipIn = Double.random(in: 0.4...1.0); setAction(.zoom); return
         }
+        // Stalk: only aim at cursor if nearby, otherwise stalk an imaginary bug.
+        direction = abs(mouse.x - x) < 360 ? (mouse.x < x ? -1 : 1) : (Bool.random() ? 1 : -1)
+        stalkUntil = clock + Double.random(in: 1.5...3)
+        setAction(.stalk)
+    }
+
+    /// Picks a sleep spot on the current screen that doesn't overlap the other cat if it's already sleeping there.
+    private func pickSleepSpot() -> CGFloat {
+        let span = currentScreenBounds(at: x)
+        var target = span.hi - 16
+        if let other = partner, !other.isAway, !other.isPerched, !other.inHouse,
+           (other.action == .sleep || other.pendingSleep) {
+            let otherX = other.pendingSleep ? other.sleepTargetX : other.x
+            let minGap = max(135 * view.scale, window.frame.width * 0.75)
+            if abs(target - otherX) < minGap {
+                if otherX - minGap >= span.lo {
+                    target = otherX - minGap
+                } else if otherX + minGap <= span.hi {
+                    target = otherX + minGap
+                }
+            }
+        }
+        return min(max(target, span.lo), span.hi)
     }
 
     private func startSleeping() {
         pendingSleep = false
+        wakeEnergyTarget = min(98, 86.0 + 10.0 * personality.laziness + Double.random(in: -4...6))
         setAction(.sleep)
     }
 
     private func react(to point: CGPoint) {
-        // Cat attitude: most of the time a click is beneath its notice. It
-        // glances over and carries on with whatever it was doing.
-        guard Double.random(in: 0...1) < attentionChance else {
+        // Clicking directly on a sleeping cat wakes it gently with a stretch.
+        if action == .sleep {
+            pendingSleep = false
+            goal = .none
+            cooldown = 2.0
             facingLeft = point.x < x
+            setAction(.stretch)
+            return
+        }
+        // Cat attitude: modulated by affection and current mood.
+        guard Double.random(in: 0...1) < effectiveAttentionChance else {
+            // A grumpy cat deliberately turns away when ignoring your click!
+            facingLeft = mood < 45 ? (point.x >= x) : (point.x < x)
             return
         }
         endSocial()                       // the user always comes first
-        cooldown = 1.5
+        goal = .none
+        pendingSleep = false
+        cooldown = 2.0
+        mood = min(100, mood + 3)
+        if mood >= 80 { spawnParticle(.heart) }
         facingLeft = point.x < x
-        if action == .sleep {
-            setAction(.stretch)
-        } else {
-            switch Int.random(in: 0..<5) {
-            case 0: setAction(.jump)
-            case 1: startPounce(speed: 0)
-            case 2: setAction(.play)
-            case 3: direction = point.x < x ? -1 : 1; setAction(.roll)
-            default: setAction(.zoom)
-            }
+        switch Int.random(in: 0..<5) {
+        case 0: setAction(.jump)
+        case 1: startPounce(speed: 0)
+        case 2: setAction(.play)
+        case 3: direction = point.x < x ? -1 : 1; setAction(.roll)
+        default: zoomFlipIn = Double.random(in: 0.4...1.0); setAction(.zoom)
         }
     }
 
     // MARK: cat-to-cat
 
-    /// True while this cat can be socialised with: on screen, awake, not
-    /// already busy with the other cat, and not mid one-shot animation.
+    /// True while this cat can be socialised with: on screen, on the floor, awake,
+    /// not already busy with the other cat, and not mid one-shot animation.
     var isFree: Bool {
-        !isAway && !pendingSleep && !petting && social == .none
+        !isAway && !isFullscreenHidden && !introActive && !inHouse && !isPerched && !hoppingSurface && !pendingSleep && !petting
+            && goal == .none && social == .none
             && action != .sleep && action != .chase
             && action != .pounce && action != .jump && action != .stretch && action != .roll
     }
@@ -772,12 +3894,17 @@ final class CatPet: NSObject {
         social = kind
         socialUntil = clock + duration
         socialStart = clock
+        lastMirrorStep = -1
         isChaser = chaser
         pendingSleep = false
         switch kind {
         case .greet: setAction(.walk)
         case .play:  direction = Bool.random() ? 1 : -1; setAction(.run)
         case .parade: if chaser { direction = Bool.random() ? 1 : -1 }; setAction(.trot)
+        case .bite:
+            // The biter goes in for the kill. The cat being bitten sits and watches it coming.
+            biteStage = .stalk
+            if !chaser { setAction(.sit) }
         case .follow, .none, .leapfrog, .cuddle, .mirror: break
         }
     }
@@ -786,10 +3913,11 @@ final class CatPet: NSObject {
         var kind = Social.follow        // too far apart to say hello: catch up first
         if abs(wrappedDx(to: other.x)) < greetRange {
             let roll = Double.random(in: 0...1)
-            kind = roll < 0.22 ? .greet : roll < 0.44 ? .play : roll < 0.60 ? .leapfrog
-                 : roll < 0.76 ? .parade : roll < 0.90 ? .mirror : .follow
+            kind = roll < 0.22 ? .greet : roll < 0.40 ? .play : roll < 0.52 ? .leapfrog
+                 : roll < 0.64 ? .bite : roll < 0.78 ? .parade : roll < 0.90 ? .mirror : .follow
         }
-        let duration = Double.random(in: 7...12)
+        // A bite has to walk up to the other cat first, so it gets longer.
+        let duration = kind == .bite ? 20 : Double.random(in: 7...12)
         join(kind, chaser: true, for: duration)
         // Everything but following takes two cats.
         if kind != .follow { other.join(kind, chaser: false, for: duration) }
@@ -799,8 +3927,12 @@ final class CatPet: NSObject {
         guard social != .none else { return }
         social = .none
         socialCooldown = clock + Double.random(in: 10...25)
+        biteStage = .off
+        biteKickAt = 0
         if action == .sit || action == .play || action == .walk || action == .run
-            || action == .trot || action == .zoom || action == .stalk {
+            || action == .trot || action == .zoom || action == .stalk
+            || action == .crouch || action == .mount || action == .bite
+            || action == .pinned || action == .kicked {
             setAction(.idle)
         }
         decisionIn = 1
@@ -837,6 +3969,8 @@ final class CatPet: NSObject {
             } else if action == .play {
                 face(dx)
                 if clock >= socialUntil { endSocial() }
+            } else if clock >= socialUntil {
+                endSocial()
             } else if near > width * 0.9 {
                 approach(dx, near, dt)
             } else if near < width * 0.6 {
@@ -883,7 +4017,7 @@ final class CatPet: NSObject {
                 if (dx < 0 && direction < 0) || (dx > 0 && direction > 0) { direction = -direction }
                 facingLeft = direction < 0
                 setAction(.run)
-                step(direction * runSpeed * CGFloat(dt))
+                step(direction * runSpeed * speedScale * CGFloat(dt))
             }
             if clock >= socialUntil { endSocial() }
 
@@ -913,11 +4047,11 @@ final class CatPet: NSObject {
             if clock >= socialUntil { endSocial() }
 
         case .cuddle:
-            // Curl up together for a nap.
-            if near > width * 0.85 {
+            // Curl up side-by-side for a nap without overlapping.
+            if near > width * 0.95 {
                 approach(dx, near, dt)
-            } else if near < width * 0.5 {
-                backOff(dx, dt)          // on top of each other: take a step back first
+            } else if near < width * 0.72 {
+                backOff(dx, dt)          // too close: take a step back so both cats stay visible
             } else {
                 face(dx)
                 setAction(.sleep)
@@ -938,7 +4072,7 @@ final class CatPet: NSObject {
             } else {
                 setAction(speed == runSpeed ? .run : .trot)
                 facingLeft = direction < 0
-                step(direction * speed * CGFloat(dt))
+                step(direction * speed * speedScale * CGFloat(dt))
             }
             if clock >= socialUntil { endSocial() }
 
@@ -953,15 +4087,152 @@ final class CatPet: NSObject {
                 face(dx)
                 let lead = isChaser ? self : other
                 let moves: [Action] = [.sit, .play, .jump, .stretch, .play, .pounce]
-                let next = moves[Int((lead.clock - lead.socialStart) / 1.4) % moves.count]
-                // Let a move that plays once finish before the next one.
-                if action != next, action != .jump, action != .pounce, action != .stretch {
+                let stepIdx = max(0, Int((lead.clock - lead.socialStart) / 1.4))
+                let next = moves[stepIdx % moves.count]
+                // Trigger each step once so one-shot moves don't repeat inside a single slot.
+                if stepIdx != lastMirrorStep, action != .jump, action != .pounce, action != .stretch {
+                    lastMirrorStep = stepIdx
                     setAction(next)
                 }
             }
             if clock >= socialUntil { endSocial() }
 
+        case .bite:
+            if isChaser {
+                biteStep(dt, other)
+            } else {
+                bittenStep(other)
+            }
+
         case .none:
+            break
+        }
+    }
+
+    // MARK: the mount and the bite
+
+    private var pinnedWidth: CGFloat {
+        CGFloat(frames["r4c0"]?.width ?? Int(baseSize.width))
+    }
+
+    private var biteHeadWidth: CGFloat {
+        CGFloat(frames["r6c4"]?.width ?? Int(baseSize.width))
+    }
+
+    private var rideHeight: CGFloat {
+        biteRide * pinnedWidth * view.scale
+    }
+
+    private func mountSpot(on other: CatPet) -> CGFloat {
+        let neck = (biteNeck - 0.5) * pinnedWidth * view.scale
+        let head = (biteHead - 0.5) * biteHeadWidth * view.scale
+        return other.x + (wrappedDx(to: other.x) < 0 ? head - neck : neck - head)
+    }
+
+    private func smooth(_ t: Double) -> Double {
+        t * t * (3 - 2 * t)
+    }
+
+    /// The biter: up to the other cat, on top of it, and biting its neck.
+    private func biteStep(_ dt: TimeInterval, _ other: CatPet) {
+        let dx = wrappedDx(to: other.x)
+        let near = abs(dx)
+        let w = window.frame.width
+        let mirrored = dx < 0
+
+        switch biteStage {
+        case .stalk:
+            if clock >= socialUntil {
+                endSocial()
+            } else if near > w * 0.45 {
+                direction = dx < 0 ? -1 : 1
+                facingLeft = direction < 0
+                setAction(.trot)
+                step(direction * trotSpeed * speedScale * CGFloat(dt))
+            } else {
+                biteStage = .crouch
+                biteStart = clock
+                setAction(.crouch)
+            }
+
+        case .crouch:
+            setAction(.crouch)
+            if clock >= biteStart + biteCrouch {
+                biteStage = .mount
+                biteStart = clock
+                biteFromX = x
+                biteToX = mountSpot(on: other)
+                facingLeft = mirrored
+                setAction(.mount)
+                window.orderFrontRegardless()   // the biter is drawn over the other cat
+            }
+
+        case .mount:
+            let t = min(1, (clock - biteStart) / biteMount)
+            let e = CGFloat(smooth(t))
+            x = biteFromX + (biteToX - biteFromX) * e
+            jumpOffset = rideHeight * e + rideHeight * biteHop * CGFloat(sin(.pi * t))
+            if t >= 1 {
+                biteStage = .chomp
+                biteStart = clock
+                biteFrame = -1
+                setAction(.bite)
+            }
+
+        case .chomp:
+            x = biteToX
+            jumpOffset = rideHeight
+            if framePos != biteFrame {
+                biteFrame = framePos
+                if framePos == 0 {
+                    jumpOffset = rideHeight - 7
+                    rotation = 0.05
+                    other.biteKickAt = other.clock
+                } else {
+                    rotation = 0
+                }
+            }
+            if clock >= biteStart + biteChomp {
+                biteStage = .leave
+                biteStart = clock
+                biteFromX = x
+                setAction(.mount)
+            }
+
+        case .leave:
+            let t = min(1, (clock - biteStart) / biteLeave)
+            let e = CGFloat(smooth(t))
+            x = biteFromX + (mirrored ? 1 : -1) * 0.45 * pinnedWidth * view.scale * e
+            jumpOffset = rideHeight * (1 - e)
+            if t >= 1 {
+                setAction(.idle)
+                endSocial()
+            }
+
+        case .off:
+            break
+        }
+    }
+
+    /// The cat being bitten: it goes down, kicks when the teeth land, and
+    /// sits up again when the other cat hops off.
+    private func bittenStep(_ other: CatPet) {
+        facingLeft = wrappedDx(to: other.x) > 0
+        switch other.biteStage {
+        case .stalk, .crouch:
+            setAction(.sit)              // watch it coming
+        case .mount:
+            setAction(.pinned)            // brace for it
+        case .chomp:
+            if biteKickAt > 0, clock >= biteKickAt {
+                biteKickAt = 0
+                biteKickEnd = clock + 0.2
+                setAction(.kicked)        // it kicks its legs out
+            }
+            if action == .kicked, clock >= biteKickEnd { setAction(.pinned) }
+        case .leave:
+            setAction(.sit)               // sit up and shake it off
+        case .off:
             break
         }
     }
@@ -972,7 +4243,7 @@ final class CatPet: NSObject {
         facingLeft = direction < 0
         let fast = speed > 0 || distance > 320
         setAction(fast ? .run : .walk)
-        step(direction * (speed > 0 ? speed : fast ? runSpeed : walkSpeed) * CGFloat(dt))
+        step(direction * (speed > 0 ? speed : fast ? runSpeed : walkSpeed) * speedScale * CGFloat(dt))
     }
 
     /// Too close together: step back, still looking at the other cat.
@@ -980,23 +4251,16 @@ final class CatPet: NSObject {
         direction = dx < 0 ? 1 : -1
         facingLeft = dx < 0
         setAction(.walk)
-        step(direction * walkSpeed * CGFloat(dt))
+        step(direction * walkSpeed * speedScale * CGFloat(dt))
     }
 
     private func face(_ dx: CGFloat) {
         if abs(dx) > 4 { facingLeft = dx < 0 }
     }
 
-    /// Horizontal distance to the other cat measured the short way round the
-    /// wrap-around, so the cats take the nearest way to each other.
+    /// Horizontal distance to the other cat across the desktop (no edge wrap).
     private func wrappedDx(to otherX: CGFloat) -> CGFloat {
-        let b = bounds
-        let span = b.hi - b.lo
-        var dx = otherX - x
-        if span > 1 {
-            if dx > span / 2 { dx -= span } else if dx < -span / 2 { dx += span }
-        }
-        return dx
+        otherX - x
     }
 
     // MARK: transitions
@@ -1007,38 +4271,81 @@ final class CatPet: NSObject {
         // else (a chase, a click, the other cat) cancels the trip, or the flag
         // would keep the cat from wrapping round the edge and from socialising.
         if next != .walk && next != .run { pendingSleep = false }
+        if next != .jump { hoppingSurface = false }
         // Whatever the last leap or lunge left behind, the new action starts clean.
         rotation = 0
         lunge = 0
         jumpVX = 0
+        jumpHeight = defaultJumpHeight
+        jumpDuration = defaultJumpDuration
         if next == .jump || next == .roll { jumpT = 0 }
+        if next == .idle || next == .sit { glanceCooldown = max(glanceCooldown, 2.5) }
         view.previous = currentImage
         action = next
-        clip = next.clip
+        clip = next.clip(for: sheet)
         clipTime = 0
         framePos = 0
         fade = 0
+        view.fade = 0
         view.current = currentImage
-        view.needsDisplay = true
     }
 
     // MARK: placement
 
-    private func placeWindow() {
+    private func placeWindow(forceDisplay: Bool = false) {
+        if inHouse {
+            catRect = .zero
+            return
+        }
         view.facingLeft = facingLeft
         view.rotation = rotation
         let size = window.frame.size
-        let feetY = Self.floor(at: x) + 2 + jumpOffset
+        let baseY: CGFloat
+        if hoppingSurface && action == .jump {
+            let t = CGFloat(min(1, max(0, jumpT / jumpDuration)))
+            baseY = hopFromY + (hopToY - hopFromY) * t
+        } else {
+            baseY = currentSurfaceY
+        }
+        let feetY = baseY + jumpOffset
         // The frame is drawn bottom-aligned, so the window's bottom edge is the
         // cat's feet.
-        window.setFrameOrigin(NSPoint(x: x - size.width / 2, y: feetY))
-        view.needsDisplay = true
+        let origin = NSPoint(x: x - size.width / 2, y: feetY)
+        if forceDisplay || origin != lastOrigin {
+            window.setFrameOrigin(origin)
+            lastOrigin = origin
+        }
 
-        // Where the cat actually is, for click tests.
-        if let image = currentImage {
+        let hasParticles = !particles.isEmpty
+        let current = currentImage
+        let visualChanged = forceDisplay
+            || hasParticles
+            || hadParticles
+            || current !== lastDrawnImage
+            || view.previous !== lastDrawnPrevious
+            || fade != lastDrawnFade
+            || facingLeft != lastDrawnFacingLeft
+            || rotation != lastDrawnRotation
+            || view.scale != lastDrawnScale
+        if visualChanged {
+            view.current = current
+            view.fade = fade
+            view.particles = particles
+            view.needsDisplay = true
+            lastDrawnImage = current
+            lastDrawnPrevious = view.previous
+            lastDrawnFade = fade
+            lastDrawnFacingLeft = facingLeft
+            lastDrawnRotation = rotation
+            lastDrawnScale = view.scale
+            hadParticles = hasParticles
+        }
+
+        // Where the cat actually is, for click tests (excluding particle headroom).
+        if let image = current {
             let w = CGFloat(image.width) * view.scale, h = CGFloat(image.height) * view.scale
-            catRect = CGRect(x: window.frame.origin.x + (size.width - w) / 2,
-                             y: window.frame.origin.y,
+            catRect = CGRect(x: origin.x + (size.width - w) / 2,
+                             y: origin.y,
                              width: w, height: h)
         }
     }

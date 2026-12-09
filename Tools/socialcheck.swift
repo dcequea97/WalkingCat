@@ -27,6 +27,8 @@ let deadline = Date().addingTimeInterval(seconds)
 var closest = Double.greatestFiniteMagnitude
 var samples = 0
 var gap = 0.0
+/// When a bite was seen: one cat on top of the other.
+var biteAt: TimeInterval?
 
 while Date() < deadline {
     let ws = windows()
@@ -39,7 +41,17 @@ while Date() < deadline {
     let d = abs(ws[0].midX - ws[1].midX)
     closest = min(closest, d)
     samples += 1
-    print(String(format: "t=%5.1fs  cats %4.0f pt apart  %@", seconds - deadline.timeIntervalSinceNow, d, d <= gap ? "together" : ""))
+
+    // A bite: the cats overlap, and one of them is riding on top of the other
+    // (its window sits well above the other one's feet).
+    let overlap = min(ws[0].maxX, ws[1].maxX) - max(ws[0].minX, ws[1].minX)
+    let riding = abs(ws[0].maxY - ws[1].maxY)
+    var note = ""
+    if overlap > 40 && riding > 20 {
+        note = "  ← one cat is on top of the other"
+        if biteAt == nil { biteAt = seconds - deadline.timeIntervalSinceNow }
+    }
+    print(String(format: "t=%5.1fs  cats %4.0f pt apart  %@%@", seconds - deadline.timeIntervalSinceNow, d, d <= gap ? "together" : "", note))
     Thread.sleep(forTimeInterval: 0.5)
 }
 
@@ -49,6 +61,11 @@ guard samples > 0 else {
 }
 if closest <= gap {
     print(String(format: "OK: the cats came within %.0f pt of each other", closest))
+    if let biteAt {
+        print(String(format: "and one climbed on top of the other at t=%.1fs", biteAt))
+    } else {
+        print("no bite seen this time — it is a random move, so it does not fail the check")
+    }
     exit(0)
 }
 print(String(format: "FAIL: the cats never came closer than %.0f pt", closest))

@@ -135,7 +135,7 @@ for (row, ry) in rowBands.enumerated() {
             let s = ((ry.0 + y) * W + cx.0) * 4
             let d = (y * cw) * 4
             for k in 0..<(cw * 4) { cell[d + k] = sheet.data[s + k] }
-            cell[d + 3] = 255
+            for x in 0..<cw { cell[d + x * 4 + 3] = 255 }
         }
         clearBackdrop(&cell, cw: cw, ch: ch)
 
