@@ -149,6 +149,14 @@ enum BallPlay {
     case bat     // knocking it away again
 }
 
+/// What the cat is doing with the bird, if anything.
+enum BirdPlay {
+    case none
+    case hunt    // spotted it, and is running at it
+    case leap    // in the air after it
+    case caught  // has it, and is eating it
+}
+
 // MARK: - Personality & visual reactions
 
 /// Simple per-cat personality profile (each trait in 0...1).
@@ -169,6 +177,7 @@ enum ParticleKind {
     case crumb
     case splash
     case sand
+    case feather
 }
 
 struct Particle {
@@ -271,6 +280,16 @@ final class PetView: NSView {
                 let r = max(2, p.size * (1.0 - 0.35 * t))
                 ctx.setFillColor(NSColor(srgbRed: 0.90, green: 0.81, blue: 0.63, alpha: 1).cgColor)
                 ctx.fill(CGRect(x: p.x - r / 2, y: p.y - r / 2, width: r, height: r))
+            case .feather:
+                // A little blue feather, turning as it drifts down.
+                let s = p.size * (1.0 - 0.3 * t)
+                let spin = CGFloat(p.age * 3.0) + p.driftPhase
+                ctx.saveGState()
+                ctx.translateBy(x: p.x, y: p.y)
+                ctx.rotate(by: spin)
+                ctx.setFillColor(NSColor(srgbRed: 0.62, green: 0.79, blue: 0.90, alpha: 1).cgColor)
+                ctx.fillEllipse(in: CGRect(x: -s * 0.5, y: -s * 0.16, width: s, height: s * 0.32))
+                ctx.restoreGState()
             case .zzz:
                 let fontSize = max(9, p.size * (0.85 + 0.3 * t))
                 let attrs: [NSAttributedString.Key: Any] = [
@@ -1835,6 +1854,21 @@ final class CatPet: NSObject {
     private let carryHold: TimeInterval = 0.95
     /// How long the paw swipe takes.
     private let batTime: TimeInterval = 0.40
+    // The wild bird. The leaps are in screen points, not scaled with the cat:
+    // a small cat jumps the same height as a big one, it just has less to
+    // reach with.
+    /// How close the bird has to be, sideways, before the cat leaps for it.
+    private let birdLeapRange: CGFloat = 200
+    /// The highest the cat can leap and still hope to reach the bird.
+    private let birdMaxLeap: CGFloat = 300
+    /// How near the bird has to come to the cat's paws to be caught.
+    private let birdCatchRadius: CGFloat = 46
+    /// How near the bird has to come before it shoots away from the cat.
+    private let birdStartleRange: CGFloat = 100
+    /// How long the cat takes to eat the bird.
+    private let birdEatTime: TimeInterval = 1.9
+    /// How long the cat chases the bird before it gives up.
+    private let birdHuntTime: TimeInterval = 6
     // The mount-and-bite, as fractions of the pinned cat's frame width:
     // where its neck is, where the biter's head is, and how high the biter
     // rides with its paws beside the other cat's body.
@@ -2091,6 +2125,16 @@ final class CatPet: NSObject {
     private var ballChaseAt: TimeInterval = 0
     /// How many times this cat has fetched the ball since the user threw it.
     private var ballCatches = 0
+    /// The wild bird, when there is one on screen.
+    weak var bird: BirdToy?
+    /// What the cat is doing with the bird.
+    private var birdPlay: BirdPlay = .none
+    /// Time spent in the current stage of the bird game.
+    private var birdT: TimeInterval = 0
+    /// When the cat stops hunting the bird.
+    private var birdHuntUntil: TimeInterval = 0
+    /// The cat will not go after the bird again until this time.
+    private var birdCooldown: TimeInterval = 0
     /// Told when the cat goes into (or out of) a fullscreen app.
     var onFullscreenChange: ((Bool) -> Void)?
 
@@ -2184,6 +2228,7 @@ final class CatPet: NSObject {
         pendingSleep = false
         endSocial()
         endBallPlay()
+        endBirdPlay()
         scratchCooldown = 0
         if isPerched { hopDown() }
         goal = .goScratch
@@ -2199,6 +2244,7 @@ final class CatPet: NSObject {
             pendingSleep = false
             endSocial()
             endBallPlay()
+            endBirdPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goLitter
@@ -2215,6 +2261,7 @@ final class CatPet: NSObject {
             pendingSleep = false
             endSocial()
             endBallPlay()
+            endBirdPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goEat
@@ -2225,6 +2272,7 @@ final class CatPet: NSObject {
             pendingSleep = false
             endSocial()
             endBallPlay()
+            endBirdPlay()
             spawnParticle(.heart)
             if isPerched { hopDown() }
             goal = .goDrink
@@ -2404,6 +2452,7 @@ final class CatPet: NSObject {
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
         endBallPlay()
+        endBirdPlay()
         partner = nil
         catRect = .zero
         window.orderOut(nil)
@@ -2422,6 +2471,7 @@ final class CatPet: NSObject {
         biteKickAt = 0
         goal = .none
         endBallPlay()
+        endBirdPlay()
         pendingSleep = false
         saveNeeds()
         perchLedge = nil
@@ -2663,6 +2713,7 @@ final class CatPet: NSObject {
     private func triggerBreakReminder(mouse: CGPoint) {
         endSocial()
         endBallPlay()
+        endBirdPlay()
         pendingSleep = false
         facingLeft = mouse.x < x
         breakNudgePlay = true
@@ -2708,6 +2759,11 @@ final class CatPet: NSObject {
             startY = catH * 0.20 + CGFloat.random(in: -3...6)
             lifetime = 0.65
             pSize = max(3, 5 * view.scale)
+            text = ""
+        case .feather:
+            startY = catH * 0.72 + CGFloat.random(in: -8...8)
+            lifetime = 1.8
+            pSize = max(4, 8 * view.scale)
             text = ""
         }
 
@@ -2761,7 +2817,12 @@ final class CatPet: NSObject {
                 continue
             }
             let kind = particles[i].kind
-            if kind == .crumb || kind == .splash || kind == .sand {
+            if kind == .feather {
+                // A feather falls slowly, turning over as it goes.
+                let u = CGFloat(particles[i].age / particles[i].lifetime)
+                particles[i].y -= 34 * CGFloat(dt) * (1 - 0.5 * u)
+                particles[i].x += sin(CGFloat(particles[i].age) * 4.0 + particles[i].driftPhase) * 22 * CGFloat(dt)
+            } else if kind == .crumb || kind == .splash || kind == .sand {
                 let u = CGFloat(particles[i].age / particles[i].lifetime)
                 // Little parabolic hop up and down like flying kibble, droplets, or sand grains!
                 let vy: CGFloat = (1 - 2 * u) * 58 * view.scale
@@ -2874,9 +2935,10 @@ final class CatPet: NSObject {
         if goal != .none { goalStep(dt, mouse: mouse) }
 
         // Only react to the cursor occasionally when awake, nearby, energetic, and bored.
-        // Never wake a sleeping cat just for moving the mouse, and don't break a bite mid-mount!
+        // Never wake a sleeping cat just for moving the mouse, don't break a bite mid-mount,
+        // and don't pull the cat off the ball or the bird it is after.
         if cooldown == 0, goal == .none, social != .bite, !pendingSleep, !petting, !hoppingSurface,
-           action != .sleep, clock < dartUntil {
+           action != .sleep, ballPlay == .none, birdPlay == .none, clock < dartUntil {
             let distToCursor = abs(mouse.x - x)
             if distToCursor < 420 && abs(aim(at: mouse).x - x) > 95 && energy > 30 && boredom > 20 {
                 switch action {
@@ -2898,6 +2960,7 @@ final class CatPet: NSObject {
         decide(dt, mouse: mouse)
         socialStep(dt)
         ballStep(dt)
+        birdStep(dt)
         stepMonitorCross(dt)
         updateParticles(dt)
         placeWindow()
@@ -2946,7 +3009,7 @@ final class CatPet: NSObject {
             thirst = min(100, thirst + 0.050 * dt)
             boredom = min(100, boredom + (petting ? -2.5 : 0.55) * dt)
         }
-        if petting || isPerched || social != .none || ballPlay != .none {
+        if petting || isPerched || social != .none || ballPlay != .none || birdPlay != .none {
             boredom = max(0, boredom - 2.2 * dt)
         }
         if petting {
@@ -3343,6 +3406,7 @@ final class CatPet: NSObject {
             goal = .none
             endSocial()                    // a stroke comes before the other cat
             endBallPlay()                  // ...and before the ball
+            endBirdPlay()                  // ...and before the bird
             setAction(.sit)
         }
         if petting {
@@ -3432,14 +3496,14 @@ final class CatPet: NSObject {
             facingLeft = direction < 0
             let stepPhase = Double(framePos) + clipTime * clip.fps
             jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 2.5 * view.scale
-            if goal == .none && social == .none && ballPlay == .none {
+            if goal == .none && social == .none && ballPlay == .none && birdPlay == .none {
                 step(direction * walkSpeed * spd * CGFloat(dt))
             }
         case .trot:
             facingLeft = direction < 0
             let stepPhase = Double(framePos) + clipTime * clip.fps
             jumpOffset = abs(sin(stepPhase * .pi / 2.5)) * 4.0 * view.scale
-            if goal == .none && social == .none && ballPlay == .none {
+            if goal == .none && social == .none && ballPlay == .none && birdPlay == .none {
                 step(direction * trotSpeed * spd * CGFloat(dt))
             }
         case .stalk:
@@ -3472,7 +3536,7 @@ final class CatPet: NSObject {
             }
         case .run:
             facingLeft = direction < 0
-            if goal == .none && social == .none && ballPlay == .none {
+            if goal == .none && social == .none && ballPlay == .none && birdPlay == .none {
                 step(direction * runSpeed * spd * CGFloat(dt))
             }
         case .chase:
@@ -3547,6 +3611,8 @@ final class CatPet: NSObject {
                 window.alphaValue = 0
                 x = crossTargetX
                 smoothedFloorY = Self.floor(at: x) + 2
+                // The bird turns up where the cats are, so it follows them over.
+                bird?.spawnScreen = Self.screen(at: x)
                 // Move window onto the destination display while invisible so
                 // macOS separate-Spaces clipping & Retina->1x backing switch happen invisibly.
                 placeWindow(forceDisplay: true)
@@ -3638,6 +3704,9 @@ final class CatPet: NSObject {
                     } else if ballPlay == .chase, let b = ball {
                         // Don't walk off to another display while the ball is right here.
                         if Self.screen(at: b.pos.x) == cur { targetOnCurrentScreen = true }
+                    } else if birdPlay == .hunt, let b = bird {
+                        // Nor while the bird is.
+                        if Self.screen(at: b.pos.x) == cur { targetOnCurrentScreen = true }
                     }
 
                     let edgeX = goingRightSeam ? (cur.frame.maxX - half) : (cur.frame.minX + half)
@@ -3706,7 +3775,7 @@ final class CatPet: NSObject {
         decisionIn = Double.random(in: loWait...hiWait)
 
         if social != .none || petting || hoppingSurface || goal != .none || crossPhase != .none
-            || ballPlay != .none { return }
+            || ballPlay != .none || birdPlay != .none { return }
 
         // Real autonomous naps: moving the mouse does NOT wake the cat!
         // It wakes naturally once rested (or if clicked / bowl refilled while hungry).
@@ -3928,6 +3997,7 @@ final class CatPet: NSObject {
         }
         endSocial()                       // the user always comes first
         endBallPlay()
+        endBirdPlay()
         goal = .none
         pendingSleep = false
         cooldown = 2.0
@@ -3953,6 +4023,7 @@ final class CatPet: NSObject {
         if byCat, clock < ballChaseAt { return }
         goal = .none
         endSocial()
+        endBirdPlay()
         ballPlay = .chase
         ballT = 0
         ballCatches = 0
@@ -4000,7 +4071,8 @@ final class CatPet: NSObject {
     /// Where the cat's face is, in world coordinates.
     private func facePoint() -> CGPoint {
         let s = view.scale
-        return CGPoint(x: x + (facingLeft ? -1 : 1) * ballFaceOffset.x * s,
+        let dx = ballFaceOffset.x * s + ballForward
+        return CGPoint(x: x + (facingLeft ? -dx : dx),
                        y: currentSurfaceY + jumpOffset + ballFaceOffset.y * s)
     }
 
@@ -4009,10 +4081,16 @@ final class CatPet: NSObject {
         let s = view.scale
         let size = currentFrameSize
         let f = ballMouthFraction
-        let dx = size.width * (f.x - 0.5) * s
+        let dx = size.width * (f.x - 0.5) * s + ballForward
         let dy = size.height * f.y * s
         return CGPoint(x: x + (facingLeft ? -dx : dx),
                        y: currentSurfaceY + jumpOffset + dy)
+    }
+
+    /// A bigger ball sits further forward, so its near edge stays against the
+    /// cat's nose instead of covering its face.
+    private var ballForward: CGFloat {
+        max(0, (ball?.radius ?? 14 * view.scale) - 14 * view.scale)
     }
 
     /// Runs every frame while the cat is playing with the ball.
@@ -4032,6 +4110,7 @@ final class CatPet: NSObject {
 
     /// Run after the ball, and wait for it to come down.
     private func chaseBall(_ ball: BallToy, _ dt: TimeInterval) {
+        guard ball.isVisible else { endBallPlay(); return }
         if clock < ballChaseAt {
             // Still getting its breath back after batting the ball away.
             setAction(.sit)
@@ -4147,13 +4226,185 @@ final class CatPet: NSObject {
         }
     }
 
+    // MARK: the bird
+
+    /// Runs every frame, watching the bird (when there is one).
+    private func birdStep(_ dt: TimeInterval) {
+        guard let bird, bird.isOnScreen else {
+            endBirdPlay()
+            return
+        }
+        birdT += dt
+        switch birdPlay {
+        case .none:
+            if clock >= birdCooldown, canSpotBird(bird) { startBirdHunt() }
+        case .hunt:
+            huntBird(bird, dt)
+        case .leap:
+            leapBird(bird, dt)
+        case .caught:
+            eatBird(bird)
+        }
+    }
+
+    /// Whether the cat is in a state where it would look up at a bird.
+    private func canSpotBird(_ bird: BirdToy) -> Bool {
+        guard !isAway, !isFullscreenHidden, !inHouse, !petting, !pendingSleep,
+              action != .sleep, action != .lounge, action != .jump, action != .pounce,
+              social == .none, ballPlay == .none,
+              !hoppingSurface, crossPhase == .none else { return false }
+        // A cat on its way somewhere will chase the bird, but a cat that is
+        // eating, drinking or asleep is not going to be pulled off.
+        let onItsWay = goal == .goEat || goal == .goDrink || goal == .goLitter
+            || goal == .goScratch || goal == .goSleepInHouse
+        guard goal == .none || onItsWay else { return false }
+        // A cat only notices a bird on its own display.
+        guard Self.screen(at: x) == Self.screen(at: bird.pos.x) else { return false }
+        // A bird is too interesting to ignore.
+        return Double.random(in: 0...1) < 0.75 + 0.25 * personality.curiosity
+    }
+
+    /// The cat spots the bird and goes for it.
+    private func startBirdHunt() {
+        // The bird is worth more than the errand the cat was on.
+        goal = .none
+        birdPlay = .hunt
+        birdT = 0
+        birdHuntUntil = clock + birdHuntTime
+    }
+
+    /// The cat runs at the bird, and leaps for it when it is close enough.
+    private func huntBird(_ bird: BirdToy, _ dt: TimeInterval) {
+        // The other cat has it: go over and watch it eat instead.
+        if let holder = bird.holder, holder !== self {
+            let dx = holder.x - x
+            direction = dx < 0 ? -1 : 1
+            facingLeft = direction < 0
+            if abs(dx) > window.frame.width * 1.1 {
+                setAction(.trot)
+                step(direction * trotSpeed * speedScale * CGFloat(dt))
+            } else {
+                setAction(.sit)
+            }
+            return
+        }
+        let dx = bird.pos.x - x
+        direction = dx < 0 ? -1 : 1
+        facingLeft = direction < 0
+        let dist = abs(dx)
+        // It has spotted it: leap for the bird if it is overhead and in reach.
+        if birdT > 0.3, bird.pos.y - reachPoint().y > 10, dist < birdLeapRange {
+            startBirdLeap(bird)
+            return
+        }
+        // Run at it.
+        if dist > 260 {
+            setAction(.run)
+            step(direction * runSpeed * speedScale * CGFloat(dt))
+        } else if dist > 40 {
+            setAction(.trot)
+            step(direction * trotSpeed * speedScale * CGFloat(dt))
+        } else if bird.pos.y < reachPoint().y - 10 {
+            // The bird is down among the cat's feet: swat at it.
+            setAction(.play)
+        } else {
+            setAction(.sit)
+        }
+        // A bird that comes too close shoots away, up and out of reach.
+        let reach = reachPoint()
+        if hypot(bird.pos.x - reach.x, bird.pos.y - reach.y) < birdStartleRange {
+            bird.startle()
+        }
+        if clock >= birdHuntUntil { endBirdPlay() }
+    }
+
+    /// The cat leaps for the bird. It only reaches so far, so a bird that is
+    /// too high is simply missed.
+    private func startBirdLeap(_ bird: BirdToy) {
+        let dx = bird.pos.x - x
+        facingLeft = dx < 0
+        // Leap as high as the bird, but no higher than the cat can manage.
+        let wanted = bird.pos.y - currentSurfaceY - reachHeight
+        let height = min(max(wanted, 70), birdMaxLeap)
+        // Aim to arrive under the bird, where its paws will be.
+        let under = bird.pos.x - (facingLeft ? -1 : 1) * reachForward
+        let duration: TimeInterval = 0.55
+        birdPlay = .leap
+        birdT = 0
+        setAction(.jump)
+        jumpHeight = height
+        jumpDuration = duration
+        jumpVX = max(-700, min(700, (under - x) / (duration * 0.5)))
+    }
+
+    /// The cat is in the air, bending its leap towards the bird.
+    private func leapBird(_ bird: BirdToy, _ dt: TimeInterval) {
+        // Track the bird, sideways and up: the cat reaches for where it is
+        // going, not where it was. The paws are what have to arrive, so the
+        // steering is done on the reach, not on the cat.
+        let reach = reachPoint()
+        jumpVX = max(-700, min(700, jumpVX + (bird.pos.x - reach.x) * CGFloat(dt) * 5))
+        let wanted = bird.pos.y - currentSurfaceY - reachHeight
+        jumpHeight = min(max(jumpHeight + (wanted - jumpHeight) * CGFloat(min(1, dt * 4)), 40), birdMaxLeap)
+        // Only one cat gets the bird.
+        if bird.holder == nil, hypot(reach.x - bird.pos.x, reach.y - bird.pos.y) < birdCatchRadius {
+            birdPlay = .caught
+            birdT = 0
+            bird.hold(by: self, at: reach)
+            spawnParticle(.heart)
+            return
+        }
+        if action != .jump {
+            // Landed, and missed it: the bird gets away.
+            bird.startle()
+            endBirdPlay()
+        }
+    }
+
+    /// The cat has the bird in its paws, and eats it. It is still in the air
+    /// when it catches it, so it lands first.
+    private func eatBird(_ bird: BirdToy) {
+        bird.hold(by: self, at: reachPoint())
+        if action != .jump { setAction(.eat) }
+        if birdT > birdEatTime {
+            bird.devour()
+            mood = min(100, mood + 5)
+            // A puff of feathers.
+            for _ in 0..<4 { spawnParticle(.feather) }
+            endBirdPlay()
+        }
+    }
+
+    /// How far in front of the cat it reaches, and how high off the floor the
+    /// reach is: the cat catches the bird with its head, not its feet.
+    private var reachForward: CGFloat { baseSize.width * view.scale * 0.30 }
+    private var reachHeight: CGFloat { baseSize.height * view.scale * 0.72 }
+
+    /// Where the cat's front paws reach, in world coordinates.
+    private func reachPoint() -> CGPoint {
+        let dx = reachForward
+        return CGPoint(x: x + (facingLeft ? -dx : dx),
+                       y: currentSurfaceY + jumpOffset + reachHeight)
+    }
+
+    /// The cat has lost interest in the bird.
+    private func endBirdPlay() {
+        guard birdPlay != .none else { return }
+        birdPlay = .none
+        birdCooldown = clock + Double.random(in: 8...18)
+        // The bird goes free if this cat was holding it.
+        if bird?.holder === self { bird?.escape() }
+        if action == .play || action == .eat { setAction(.idle) }
+        decisionIn = 1.5
+    }
+
     // MARK: cat-to-cat
 
     /// True while this cat can be socialised with: on screen, on the floor, awake,
     /// not already busy with the other cat, and not mid one-shot animation.
     var isFree: Bool {
         !isAway && !isFullscreenHidden && !introActive && !inHouse && !isPerched && !hoppingSurface && !pendingSleep && !petting
-            && goal == .none && social == .none && ballPlay == .none
+            && goal == .none && social == .none && ballPlay == .none && birdPlay == .none
             && action != .sleep && action != .chase
             && action != .pounce && action != .jump && action != .stretch && action != .roll
     }

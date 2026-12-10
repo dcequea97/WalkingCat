@@ -33,6 +33,28 @@ final class BallToy: NSObject {
     private var spin: CGFloat = 0
     private var scale: CGFloat = 1
 
+    /// How big the ball is.
+    enum Size: Int {
+        case small, medium, big
+        /// What the menu calls it.
+        var title: String {
+            switch self {
+            case .small: return "Small"
+            case .medium: return "Medium"
+            case .big: return "Big"
+            }
+        }
+        /// What the radius is multiplied by.
+        var factor: CGFloat {
+            switch self {
+            case .small: return 0.65
+            case .medium: return 1.0
+            case .big: return 1.45
+            }
+        }
+    }
+    /// The size the user picked.
+    private(set) var size: Size = .medium
     /// What the ball is doing right now.
     private(set) var phase: Phase = .resting
     enum Phase {
@@ -43,6 +65,8 @@ final class BallToy: NSObject {
     }
     /// The cat that has the ball in its mouth, if any.
     private(set) weak var holder: CatPet?
+    /// Whether the ball is on the desk at all.
+    private(set) var isVisible = true
 
     /// Called when the ball goes flying, so the cats can go after it.
     /// The flag is true when a cat threw it, false when the user did.
@@ -58,7 +82,8 @@ final class BallToy: NSObject {
     /// Set while a fullscreen app is in front, so the ball gets out of the way.
     private var fullscreenHidden = false
 
-    private var radius: CGFloat { 6.5 * scale }
+    /// How big the ball is on screen, in points.
+    var radius: CGFloat { 14 * size.factor * scale }
 
     override init() {
         window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 32, height: 32),
@@ -90,6 +115,14 @@ final class BallToy: NSObject {
 
     /// Put the ball on the floor, next to the bowls, and start it rolling.
     func start() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "showBall") != nil {
+            isVisible = defaults.bool(forKey: "showBall")
+        }
+        if defaults.object(forKey: "ballSize") != nil,
+           let picked = Size(rawValue: defaults.integer(forKey: "ballSize")) {
+            size = picked
+        }
         setScale(scale)
         place()
         installMonitors()
@@ -106,7 +139,7 @@ final class BallToy: NSObject {
         t.tolerance = 1.0 / 240.0
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        window.orderFrontRegardless()
+        if isVisible { window.orderFrontRegardless() }
     }
 
     /// Get out of the way of a fullscreen app.
@@ -115,8 +148,35 @@ final class BallToy: NSObject {
         fullscreenHidden = hidden
         if hidden {
             window.orderOut(nil)
-        } else {
+        } else if isVisible {
             window.orderFrontRegardless()
+        }
+    }
+
+    /// Make the ball bigger or smaller.
+    func setSize(_ newSize: Size) {
+        guard size != newSize else { return }
+        size = newSize
+        UserDefaults.standard.set(size.rawValue, forKey: "ballSize")
+        let r = radius
+        view.radius = r
+        view.needsDisplay = true
+        window.setContentSize(NSSize(width: (r + 2) * 2, height: (r + 2) * 2))
+        pos.y = CatPet.floor(at: pos.x) + r
+        syncWindow()
+    }
+
+    /// Put the ball on the desk, or take it off again.
+    func setVisible(_ visible: Bool) {
+        guard isVisible != visible else { return }
+        isVisible = visible
+        UserDefaults.standard.set(visible, forKey: "showBall")
+        if visible {
+            phase = .resting
+            place()
+            if !fullscreenHidden { window.orderFrontRegardless() }
+        } else {
+            window.orderOut(nil)
         }
     }
 
@@ -229,7 +289,7 @@ final class BallToy: NSObject {
 
     /// A cat gets the ball. Returns false if somebody else already has it.
     func catchBall(by cat: CatPet) -> Bool {
-        guard holder == nil, phase != .dragging else { return false }
+        guard holder == nil, phase != .dragging, isVisible else { return false }
         holder = cat
         phase = .held
         vel = .zero
@@ -247,6 +307,7 @@ final class BallToy: NSObject {
     // MARK: physics
 
     private func tick() {
+        guard isVisible else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.05, max(0.001, now - lastTick))
         lastTick = now

@@ -12,7 +12,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Frames"
 ARCH="$(uname -m)"
 swiftc -O -whole-module-optimization \
     -target "${ARCH}-apple-macosx13.0" \
-    "$SRC/main.swift" "$SRC/CatPet.swift" "$SRC/BallToy.swift" \
+    "$SRC/main.swift" "$SRC/CatPet.swift" "$SRC/BallToy.swift" "$SRC/BirdToy.swift" \
     -o "$APP/Contents/MacOS/DesktopCat" \
     -framework AppKit
 

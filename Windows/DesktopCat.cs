@@ -63,6 +63,9 @@ namespace DesktopCat
     /// What the cat is doing with the ball, if anything.
     enum BallPlay { None, Chase, Dive, Carry, Bat }
 
+    /// What the cat is doing with the bird, if anything.
+    enum BirdPlay { None, Hunt, Leap, Caught }
+
     static class Clips
     {
         public static Clip For(Action a, CatSheet sheet)
@@ -174,7 +177,7 @@ namespace DesktopCat
         }
     }
 
-    enum ParticleKind { Zzz, Heart, BreakHint, NeedFood, NeedWater, NeedLitter, Crumb, Splash, Sand }
+    enum ParticleKind { Zzz, Heart, BreakHint, NeedFood, NeedWater, NeedLitter, Crumb, Splash, Sand, Feather }
 
     sealed class Particle
     {
@@ -2247,6 +2250,9 @@ namespace DesktopCat
     {
         public enum Phase { Resting, Flying, Dragging, Held }
 
+        /// How big the ball is.
+        public enum Size { Small = 0, Medium = 1, Big = 2 }
+
         const int VK_LBUTTON = 0x01;
         /// Downward acceleration, in points per second squared.
         const double Gravity = 1500;
@@ -2287,7 +2293,24 @@ namespace DesktopCat
         /// Called when the ball goes flying. True when a cat threw it.
         public Action<bool> OnThrow;
 
-        public double Radius { get { return 6.5 * scale; } }
+        /// How big the ball is on screen, in pixels.
+        public double Radius { get { return 14 * SizeFactor(BallSize) * scale; } }
+
+        /// The size the user picked.
+        public Size BallSize = Size.Medium;
+        /// Whether the ball is on the desk at all.
+        public bool IsVisible = true;
+        static readonly string StateFile = "ball.txt";
+
+        static double SizeFactor(Size size)
+        {
+            switch (size)
+            {
+                case Size.Small: return 0.65;
+                case Size.Medium: return 1.0;
+                default: return 1.45;
+            }
+        }
 
         [DllImport("user32.dll")]
         static extern short GetAsyncKeyState(int vKey);
@@ -2305,10 +2328,14 @@ namespace DesktopCat
         public void Start()
         {
             if (disposed) return;
+            LoadState();
             SetScale(scale);
             Place();
-            window.Show();
-            Layered.EnsureTopMost(window);
+            if (IsVisible)
+            {
+                window.Show();
+                Layered.EnsureTopMost(window);
+            }
             timer.Start();
         }
 
@@ -2327,16 +2354,74 @@ namespace DesktopCat
         public void SetScale(double value)
         {
             scale = value;
-            int size = (int)Math.Round((Radius + 2) * 2);
-            if (surface == null || surface.Width != size)
-            {
-                if (paint != null) { paint.Dispose(); paint = null; }
-                if (surface != null) { surface.Dispose(); surface = null; }
-                surface = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                paint = Graphics.FromImage(surface);
-                paint.SmoothingMode = SmoothingMode.AntiAlias;
-            }
+            EnsureSurface();
             PosY = CatPet.FloorAt(PosX) - Radius;
+        }
+
+        void EnsureSurface()
+        {
+            int size = (int)Math.Round((Radius + 2) * 2);
+            if (surface != null && surface.Width == size) return;
+            if (paint != null) { paint.Dispose(); paint = null; }
+            if (surface != null) { surface.Dispose(); surface = null; }
+            surface = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            paint = Graphics.FromImage(surface);
+            paint.SmoothingMode = SmoothingMode.AntiAlias;
+        }
+
+        /// Make the ball bigger or smaller.
+        public void SetSize(Size newSize)
+        {
+            if (BallSize == newSize) return;
+            BallSize = newSize;
+            SaveState();
+            EnsureSurface();
+            PosY = CatPet.FloorAt(PosX) - Radius;
+            Present();
+        }
+
+        /// Put the ball on the desk, or take it off again.
+        public void SetVisible(bool visible)
+        {
+            if (IsVisible == visible) return;
+            IsVisible = visible;
+            SaveState();
+            if (visible)
+            {
+                CurrentPhase = Phase.Resting;
+                Place();
+                if (!fullscreenHidden) { window.Show(); Layered.EnsureTopMost(window); }
+            }
+            else
+            {
+                window.Hide();
+            }
+        }
+
+        void LoadState()
+        {
+            try
+            {
+                if (!File.Exists(StateFile)) return;
+                string[] parts = File.ReadAllText(StateFile).Split(',');
+                int v;
+                if (parts.Length >= 1 && int.TryParse(parts[0].Trim(), out v) && v >= 0 && v <= 2)
+                    BallSize = (Size)v;
+                if (parts.Length >= 2) IsVisible = parts[1].Trim() != "0";
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        void SaveState()
+        {
+            try
+            {
+                File.WriteAllText(StateFile, ((int)BallSize).ToString(CultureInfo.InvariantCulture)
+                    + "," + (IsVisible ? "1" : "0"));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         /// Get out of the way of a fullscreen app.
@@ -2348,7 +2433,7 @@ namespace DesktopCat
             {
                 window.Hide();
             }
-            else
+            else if (IsVisible)
             {
                 window.Show();
                 Layered.EnsureTopMost(window);
@@ -2429,7 +2514,7 @@ namespace DesktopCat
         /// A cat gets the ball. Returns false if somebody else already has it.
         public bool CatchBall(CatPet cat)
         {
-            if (Holder != null || CurrentPhase == Phase.Dragging) return false;
+            if (Holder != null || CurrentPhase == Phase.Dragging || !IsVisible) return false;
             Holder = cat;
             CurrentPhase = Phase.Held;
             velX = 0;
@@ -2451,7 +2536,7 @@ namespace DesktopCat
 
         void OnTick(object sender, EventArgs e)
         {
-            if (disposed) return;
+            if (disposed || !IsVisible) return;
             double now = Now;
             double dt = now - lastTick;
             lastTick = now;
@@ -2597,6 +2682,431 @@ namespace DesktopCat
         }
     }
 
+    // MARK: the wild bird
+
+    /// A bird that flies across the desktop. The cats spot it, watch it, and
+    /// leap for it — usually missing.
+    ///
+    /// It lives in its own little window, one level above the cats, so it can
+    /// fly over the whole desktop at any height.
+    sealed class BirdToy
+    {
+        public enum Phase { Away, Flying, Held, Leaving }
+
+        /// How fast the bird cruises, in pixels per second.
+        const double Cruise = 165;
+        /// How quickly it turns towards the next place it wants to go.
+        const double Turn = 3.2;
+        /// How long it stays on screen, in seconds.
+        const double StayMin = 8, StayMax = 14;
+        /// How long before the next bird turns up, in seconds.
+        const double GapMin = 45, GapMax = 100;
+        /// The size of the little window, in pixels.
+        const int SurfaceWidth = 56, SurfaceHeight = 40;
+
+        readonly PetWindow window = new PetWindow();
+        readonly Timer timer = new Timer { Interval = 16 };
+        Bitmap surface;
+        Graphics paint;
+        byte[] pixels = new byte[0];
+
+        public Phase CurrentPhase = Phase.Away;
+        /// Where the bird is, in screen pixels (y grows downwards).
+        public double PosX, PosY;
+        double velX, velY;
+        /// Where it is heading.
+        double targetX, targetY;
+        /// The cat that has the bird in its paws, if any.
+        public CatPet Holder;
+        /// When it picks the next place to go.
+        double nextTurn;
+        /// The display it is flying on.
+        Rectangle screen;
+        double clock;
+        double nextSpawn = 18;
+        double leaveAt;
+        double lastTick = Now;
+        double flap;
+        bool fastFlap;
+        /// Whether the bird is hanging on the spot rather than travelling.
+        bool hovering;
+        bool disposed;
+        bool fullscreenHidden;
+
+        /// Whether the bird is on screen at all.
+        public bool IsOnScreen { get { return CurrentPhase != Phase.Away; } }
+        /// The display the bird turns up on: the cats' one, so that they can see it.
+        public Screen SpawnScreen;
+        /// Whether the user wants birds.
+        public bool IsEnabled { get { return isEnabled; } }
+        bool isEnabled = true;
+        /// Whether the bird is written down next to the exe.
+        static readonly string StateFile = "bird.txt";
+        /// Whether there is a cat around to watch the bird.
+        public bool HasAudience = true;
+
+        static double Now
+        {
+            get { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }
+        }
+
+        public BirdToy()
+        {
+            timer.Tick += OnTick;
+        }
+
+        public void Start()
+        {
+            if (disposed) return;
+            LoadState();
+            EnsureSurface();
+            timer.Start();
+        }
+
+        /// Turn the birds off, or on again.
+        public void SetEnabled(bool value)
+        {
+            if (isEnabled == value) return;
+            isEnabled = value;
+            SaveState();
+            if (isEnabled) nextSpawn = Math.Min(nextSpawn, clock + 6);
+            else Hide();
+        }
+
+        void LoadState()
+        {
+            try
+            {
+                if (!File.Exists(StateFile)) return;
+                isEnabled = File.ReadAllText(StateFile).Trim() != "0";
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        void SaveState()
+        {
+            try
+            {
+                File.WriteAllText(StateFile, isEnabled ? "1" : "0");
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public void Dismiss()
+        {
+            if (disposed) return;
+            disposed = true;
+            timer.Stop();
+            timer.Dispose();
+            window.Hide();
+            window.Dispose();
+            if (paint != null) { paint.Dispose(); paint = null; }
+            if (surface != null) { surface.Dispose(); surface = null; }
+        }
+
+        /// Get out of the way of a fullscreen app.
+        public void SetFullscreenHidden(bool hidden)
+        {
+            if (fullscreenHidden == hidden) return;
+            fullscreenHidden = hidden;
+            if (hidden)
+            {
+                window.Hide();
+            }
+            else if (IsOnScreen)
+            {
+                window.Show();
+                Layered.EnsureTopMost(window);
+            }
+        }
+
+        /// Put a bird on screen right now, wherever the cursor is.
+        public void Summon()
+        {
+            if (IsOnScreen) return;
+            Spawn();
+        }
+
+        void EnsureSurface()
+        {
+            if (surface != null) return;
+            surface = new Bitmap(SurfaceWidth, SurfaceHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            paint = Graphics.FromImage(surface);
+            paint.SmoothingMode = SmoothingMode.AntiAlias;
+        }
+
+        // MARK the flight
+
+        void OnTick(object sender, EventArgs e)
+        {
+            if (disposed) return;
+            double now = Now;
+            double dt = now - lastTick;
+            lastTick = now;
+            if (dt < 0.001) dt = 0.001;
+            if (dt > 0.05) dt = 0.05;
+            clock += dt;
+            if (fullscreenHidden) return;
+
+            switch (CurrentPhase)
+            {
+                case Phase.Away:
+                    if (IsEnabled && HasAudience && clock >= nextSpawn) Spawn();
+                    break;
+                case Phase.Flying:
+                    Fly(dt);
+                    if (clock >= leaveAt) StartLeaving();
+                    break;
+                case Phase.Held:
+                    break;
+                case Phase.Leaving:
+                    Fly(dt);
+                    if (PosY < screen.Top - 70) Hide();
+                    break;
+            }
+
+            // Nothing on screen: no drawing, no window moves.
+            if (CurrentPhase == Phase.Away) return;
+
+            // The wings beat: hard when it is held or hanging in the air, and
+            // harder still when it is climbing.
+            double effort = Math.Max(hovering ? 1 : 0, Math.Min(1, Math.Abs(velY) / Cruise));
+            flap += dt * (fastFlap ? 26 : 12 + 10 * effort);
+            Present();
+        }
+
+        /// Drop a bird in at any point of the display under the cursor.
+        void Spawn()
+        {
+            if (fullscreenHidden) return;
+            Point cursor = Cursor.Position;
+            // The bird turns up where the cats are, so that they can see it.
+            Screen target = SpawnScreen
+                ?? Screen.AllScreens.FirstOrDefault(s => s.Bounds.Contains(cursor))
+                ?? Screen.PrimaryScreen;
+            screen = target == null ? new Rectangle(0, 0, 1440, 900) : target.Bounds;
+            PosX = screen.Left + 50 + Rand() * Math.Max(1, screen.Width - 100);
+            PosY = screen.Top + 40 + Rand() * Math.Max(1, screen.Height - 80);
+            velX = Cruise;
+            velY = 0;
+            leaveAt = clock + StayMin + Rand() * (StayMax - StayMin);
+            nextTurn = 0;
+            CurrentPhase = Phase.Flying;
+            fastFlap = false;
+            if (!window.IsHandleCreated) window.Show();
+            Layered.EnsureTopMost(window);
+            Present();
+        }
+
+        readonly Random random = new Random();
+
+        double Rand()
+        {
+            return random.NextDouble();
+        }
+
+        /// Choose the next place to fly to. The bird mostly keeps to the band
+        /// the cats can jump for, but it does climb out of reach, and swoop low.
+        void PickTarget()
+        {
+            double x = screen.Left + 40 + Rand() * Math.Max(1, screen.Width - 80);
+            double floorY = CatPet.FloorAt(x);
+            double nearFloor = floorY - 40;     // just above the floor
+            double reachFloor = floorY - 120;   // the bottom of the band a cat can jump for
+            double reachTop = floorY - 380;     // the top of that band
+            double tooHigh = screen.Top + 40;   // out of reach
+            double roll = Rand();
+            double y;
+            if (roll < 0.5) y = reachTop + Rand() * Math.Max(1, reachFloor - reachTop);
+            else if (roll < 0.75) y = tooHigh + Rand() * Math.Max(1, reachTop - tooHigh);
+            else y = reachFloor + Rand() * Math.Max(1, nearFloor - reachFloor);
+            targetX = x;
+            targetY = y;
+            nextTurn = clock + 1.2 + Rand() * 1.4;
+        }
+
+        void Fly(double dt)
+        {
+            if (CurrentPhase == Phase.Flying && clock >= nextTurn) PickTarget();
+            double dx = targetX - PosX;
+            double dy = targetY - PosY;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            // Near the spot it picked, the bird slows down and hovers on the spot.
+            hovering = d < 34;
+            double speed = hovering ? Cruise * 0.22 : Cruise;
+            if (d > 6)
+            {
+                double wantX = dx / d * speed;
+                double wantY = dy / d * speed;
+                double k = Math.Min(1, dt * Turn);
+                velX += (wantX - velX) * k;
+                velY += (wantY - velY) * k;
+            }
+            PosX += velX * dt;
+            PosY += velY * dt;
+            if (hovering)
+            {
+                // It bobs up and down while it hangs in the air.
+                PosY -= Math.Sin(clock * 5.5) * 26 * dt;
+            }
+            KeepOnScreen();
+        }
+
+        /// Turn the bird back if it wanders off the display.
+        void KeepOnScreen()
+        {
+            const double margin = 10;
+            if (PosX < screen.Left + margin) { PosX = screen.Left + margin; velX = Math.Abs(velX); }
+            else if (PosX > screen.Right - margin) { PosX = screen.Right - margin; velX = -Math.Abs(velX); }
+            double floorY = CatPet.FloorAt(PosX) - margin;
+            if (PosY > floorY) { PosY = floorY; velY = -Math.Abs(velY); }
+            if (CurrentPhase == Phase.Flying && PosY < screen.Top + margin) { PosY = screen.Top + margin; velY = Math.Abs(velY); }
+        }
+
+        /// The bird's time is up: it flies off the top of the display.
+        void StartLeaving()
+        {
+            CurrentPhase = Phase.Leaving;
+            targetX = PosX;
+            targetY = screen.Top - 150;
+        }
+
+        void Hide()
+        {
+            CurrentPhase = Phase.Away;
+            // The bird is gone, so nobody is holding it: a stale holder would
+            // stop any cat from ever catching a bird again.
+            Holder = null;
+            window.Hide();
+            nextSpawn = clock + GapMin + Rand() * (GapMax - GapMin);
+        }
+
+        // MARK the cats
+
+        /// A cat is coming: the bird shoots up and away, and is gone.
+        public void Startle()
+        {
+            if (CurrentPhase != Phase.Flying) return;
+            velY = Math.Min(velY, -260);
+            StartLeaving();
+        }
+
+        /// A cat has caught it: it flutters in the cat's paws.
+        public void Hold(CatPet cat, double x, double y)
+        {
+            Holder = cat;
+            PosX = x;
+            PosY = y;
+            CurrentPhase = Phase.Held;
+            fastFlap = true;
+        }
+
+        /// The cat lets it go: it flies off and is gone.
+        public void Escape()
+        {
+            if (CurrentPhase != Phase.Held) return;
+            Holder = null;
+            fastFlap = false;
+            velX = Rand() * 320 - 160;
+            velY = -260;
+            StartLeaving();
+        }
+
+        /// The cat has eaten it: it is gone for good.
+        public void Devour()
+        {
+            Holder = null;
+            Hide();
+        }
+
+        // MARK the window
+
+        void Present()
+        {
+            if (surface == null || paint == null) return;
+            paint.Clear(Color.Transparent);
+            // The bird is drawn 44 points wide, and turned to face the way it flies.
+            float beat = (float)Math.Sin(flap * Math.PI * 2);
+            float s = Math.Min(surface.Width / 44f, surface.Height / 26f);
+            GraphicsState state = paint.Save();
+            paint.TranslateTransform(surface.Width / 2f, surface.Height / 2f);
+            if (velX < 0) paint.ScaleTransform(-1, 1);
+            // The bird tilts into its climb. GDI+ turns clockwise for a positive
+            // angle and CoreGraphics counter-clockwise, so the sign is the other
+            // way round from the Swift version (the same as the barrel roll).
+            float bank = (float)Math.Max(-0.35, Math.Min(0.35, velY / Cruise * 0.3));
+            if (bank != 0) paint.RotateTransform((float)(bank * 180.0 / Math.PI));
+            // Windows draws downwards and CoreGraphics upwards, so the bird has
+            // to be flipped over: otherwise it is drawn upside down.
+            paint.ScaleTransform(1, -1);
+            paint.ScaleTransform(s, s);
+
+            using (SolidBrush body = new SolidBrush(Color.FromArgb(255, 79, 135, 181)))
+            using (SolidBrush wing = new SolidBrush(Color.FromArgb(255, 46, 94, 138)))
+            using (SolidBrush belly = new SolidBrush(Color.FromArgb(255, 207, 230, 242)))
+            using (SolidBrush beak = new SolidBrush(Color.FromArgb(255, 232, 163, 61)))
+            using (SolidBrush eye = new SolidBrush(Color.Black))
+            {
+                // The far wing, behind the body.
+                DrawWing(wing, beat * 0.7f, -1, 3);
+                // Body and belly.
+                paint.FillEllipse(body, -14, -6, 22, 14);
+                paint.FillEllipse(belly, -8, -6, 18, 7);
+                // Tail.
+                PointF[] tail = { new PointF(-12, 2), new PointF(-22, 7), new PointF(-12, -4) };
+                paint.FillPolygon(wing, tail);
+                // Head, beak and eye.
+                paint.FillEllipse(body, 1, 0, 13, 13);
+                PointF[] bill = { new PointF(13, 8), new PointF(21, 6), new PointF(13, 4) };
+                paint.FillPolygon(beak, bill);
+                paint.FillEllipse(eye, 9, 8, 2.2f, 2.2f);
+                // The near wing, over the body.
+                DrawWing(wing, beat, -1, 3);
+            }
+            paint.Restore(state);
+
+            Premultiply(surface, ref pixels);
+            if (!window.IsHandleCreated) return;
+            Layered.Present(window, surface,
+                (int)Math.Round(PosX - surface.Width / 2.0),
+                (int)Math.Round(PosY - surface.Height / 2.0));
+        }
+
+        /// One wing, hinged at the shoulder.
+        void DrawWing(Brush brush, float angle, float x, float y)
+        {
+            GraphicsState state = paint.Save();
+            paint.TranslateTransform(x, y);
+            paint.RotateTransform((float)(angle * 180.0 / Math.PI));
+            paint.FillEllipse(brush, -11, -2.5f, 20, 5);
+            paint.Restore(state);
+        }
+
+        static void Premultiply(Bitmap bitmap, ref byte[] buffer)
+        {
+            var area = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+            BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int length = Math.Abs(data.Stride) * bitmap.Height;
+                if (buffer.Length != length) buffer = new byte[length];
+                Marshal.Copy(data.Scan0, buffer, 0, length);
+                for (int i = 0; i < length; i += 4)
+                {
+                    int a = buffer[i + 3];
+                    if (a == 255 || a == 0) continue;
+                    buffer[i] = (byte)(buffer[i] * a / 255);
+                    buffer[i + 1] = (byte)(buffer[i + 1] * a / 255);
+                    buffer[i + 2] = (byte)(buffer[i + 2] * a / 255);
+                }
+                Marshal.Copy(buffer, 0, data.Scan0, length);
+            }
+            finally { bitmap.UnlockBits(data); }
+        }
+    }
+
     sealed class CatPet
     {
         // MARK tuning
@@ -2628,6 +3138,21 @@ namespace DesktopCat
         const double CarryHold = 0.95;
         /// How long the paw swipe takes.
         const double BatTime = 0.40;
+        // The wild bird. The leaps are in screen pixels, not scaled with the
+        // cat: a small cat jumps the same height as a big one, it just has
+        // less to reach with.
+        /// How close the bird has to be, sideways, before the cat leaps for it.
+        const double BirdLeapRange = 200;
+        /// The highest the cat can leap and still hope to reach the bird.
+        const double BirdMaxLeap = 300;
+        /// How near the bird has to come to the cat's paws to be caught.
+        const double BirdCatchRadius = 46;
+        /// How near the bird has to come before it shoots away from the cat.
+        const double BirdStartleRange = 100;
+        /// How long the cat takes to eat the bird.
+        const double BirdEatTime = 1.9;
+        /// How long the cat chases the bird before it gives up.
+        const double BirdHuntTime = 6;
         const double BiteNeck = 0.55;
         const double BiteHead = 0.85;
         const double BiteRide = 0.3;
@@ -2780,6 +3305,17 @@ namespace DesktopCat
         double ballChaseAt;
         /// How many times this cat has fetched the ball since the user threw it.
         int ballCatches;
+        // MARK the bird
+        /// The wild bird, when there is one on screen.
+        public BirdToy Bird;
+        /// What the cat is doing with the bird.
+        BirdPlay birdPlay = BirdPlay.None;
+        /// Time spent in the current stage of the bird game.
+        double birdT;
+        /// When the cat stops watching the bird.
+        double birdHuntUntil;
+        /// The cat will not go after the bird again until this time.
+        double birdCooldown;
         /// Told when the cat goes into (or out of) a fullscreen app.
         public Action<bool> OnFullscreenChange;
 
@@ -3016,6 +3552,7 @@ namespace DesktopCat
             pendingSleep = false;
             EndSocial();
             EndBallPlay();
+            EndBirdPlay();
             scratchCooldown = 0;
             if (IsPerched) HopDown();
             goal = CatGoal.GoScratch;
@@ -3032,6 +3569,7 @@ namespace DesktopCat
                 pendingSleep = false;
                 EndSocial();
                 EndBallPlay();
+                EndBirdPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoLitter;
@@ -3049,6 +3587,7 @@ namespace DesktopCat
                 pendingSleep = false;
                 EndSocial();
                 EndBallPlay();
+                EndBirdPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoEat;
@@ -3061,6 +3600,7 @@ namespace DesktopCat
                 pendingSleep = false;
                 EndSocial();
                 EndBallPlay();
+                EndBirdPlay();
                 SpawnParticle(ParticleKind.Heart, "");
                 if (IsPerched) HopDown();
                 goal = CatGoal.GoDrink;
@@ -3202,6 +3742,7 @@ namespace DesktopCat
             }
             SaveNeeds();
             EndBallPlay();
+            EndBirdPlay();
             disposed = true;
             Partner = null;
             OnAwayChange = null;
@@ -3243,6 +3784,7 @@ namespace DesktopCat
             biteKickAt = 0;
             goal = CatGoal.None;
             EndBallPlay();
+            EndBirdPlay();
             pendingSleep = false;
             SaveNeeds();
             perchLedge = null;
@@ -3504,6 +4046,7 @@ namespace DesktopCat
         {
             EndSocial();
             EndBallPlay();
+            EndBirdPlay();
             pendingSleep = false;
             facingLeft = mouse.X < x;
             breakNudgePlay = true;
@@ -3570,6 +4113,13 @@ namespace DesktopCat
                 pSize = (float)Math.Max(3.0, 4.0 * scale);
                 text = "";
             }
+            else if (kind == ParticleKind.Feather)
+            {
+                startY = surfaceH - h * 0.72 + (Rng.NextDouble() * 16 - 8);
+                lifetime = 1.8;
+                pSize = (float)Math.Max(4, 8 * scale);
+                text = "";
+            }
             else if (kind == ParticleKind.BreakHint)
             {
                 startY = surfaceH - h * 0.92;
@@ -3628,7 +4178,14 @@ namespace DesktopCat
                     particles.RemoveAt(i);
                     continue;
                 }
-                if (p.Kind == ParticleKind.Crumb || p.Kind == ParticleKind.Splash || p.Kind == ParticleKind.Sand)
+                if (p.Kind == ParticleKind.Feather)
+                {
+                    // A feather falls slowly, turning over as it goes.
+                    double u = p.Age / p.Lifetime;
+                    p.Y += 34 * dt * (1 - 0.5 * u);
+                    p.X += Math.Sin(p.Age * 4.0 + p.DriftPhase) * 22 * dt;
+                }
+                else if (p.Kind == ParticleKind.Crumb || p.Kind == ParticleKind.Splash || p.Kind == ParticleKind.Sand)
                 {
                     p.X += p.Vx * dt;
                     p.Y += p.Vy * dt;
@@ -3780,9 +4337,10 @@ namespace DesktopCat
             if (goal != CatGoal.None) GoalStep(dt, mouse);
 
             // Only react to the cursor occasionally when awake, nearby, energetic, and bored.
-            // Never wake a sleeping cat just for moving the mouse!
+            // Never wake a sleeping cat just for moving the mouse, don't break a bite
+            // mid-mount, and don't pull the cat off the ball or the bird it is after.
             if (cooldown == 0 && goal == CatGoal.None && social != Social.Bite && !pendingSleep && !petting && !hoppingSurface
-                && action != Action.Sleep && clock < dartUntil)
+                && action != Action.Sleep && ballPlay == BallPlay.None && birdPlay == BirdPlay.None && clock < dartUntil)
             {
                 double distToCursor = Math.Abs(mouse.X - x);
                 if (distToCursor < 420 && Math.Abs(AimX(mouse) - x) > 95 && Energy > 30 && Boredom > 20)
@@ -3811,6 +4369,7 @@ namespace DesktopCat
             Decide(dt, mouse);
             SocialStep(dt);
             BallStep(dt);
+            BirdStep(dt);
             StepMonitorCross(dt);
             UpdateParticles(dt);
             topMostIn -= dt;
@@ -3881,7 +4440,7 @@ namespace DesktopCat
                     Boredom = Math.Min(100, Boredom + (petting ? -2.5 : 0.55) * dt);
                     break;
             }
-            if (petting || IsPerched || social != Social.None || ballPlay != BallPlay.None) Boredom = Math.Max(0, Boredom - 2.2 * dt);
+            if (petting || IsPerched || social != Social.None || ballPlay != BallPlay.None || birdPlay != BirdPlay.None) Boredom = Math.Max(0, Boredom - 2.2 * dt);
             if (petting)
             {
                 Mood = Math.Min(100, Mood + 1.6 * dt);
@@ -4392,6 +4951,7 @@ namespace DesktopCat
                     goal = CatGoal.None;
                     EndSocial();            // a stroke comes before the other cat
                     EndBallPlay();          // ...and before the ball
+                    EndBirdPlay();          // ...and before the bird
                     SetAction(Action.Sit);
                 }
             }
@@ -4506,13 +5066,13 @@ namespace DesktopCat
                 case Action.Walk:
                     facingLeft = direction < 0;
                     jumpOffset = Math.Abs(Math.Sin((framePos + clipTime * clip.Fps) * Math.PI / 2.5)) * 2.5 * scale;
-                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None && birdPlay == BirdPlay.None)
                         Step(direction * WalkSpeed * spd * dt);
                     break;
                 case Action.Trot:
                     facingLeft = direction < 0;
                     jumpOffset = Math.Abs(Math.Sin((framePos + clipTime * clip.Fps) * Math.PI / 2.5)) * 4.0 * scale;
-                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None && birdPlay == BirdPlay.None)
                         Step(direction * TrotSpeed * spd * dt);
                     break;
                 case Action.Stalk:
@@ -4551,7 +5111,7 @@ namespace DesktopCat
                     break;
                 case Action.Run:
                     facingLeft = direction < 0;
-                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None)
+                    if (goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None && birdPlay == BirdPlay.None)
                         Step(direction * RunSpeed * spd * dt);
                     break;
                 case Action.Chase:
@@ -4641,6 +5201,8 @@ namespace DesktopCat
                     windowOpacity = 0;
                     x = crossTargetX;
                     smoothedFloorY = FloorAt(x) - 2;
+                    // The bird turns up where the cats are, so it follows them over.
+                    if (Bird != null) Bird.SpawnScreen = ScreenAt(x);
                     Place(true);
                     crossPhase = MonitorCrossPhase.FadingIn;
                     crossTime = 0;
@@ -4765,6 +5327,12 @@ namespace DesktopCat
                                 Screen bScr = ScreenAt(Ball.PosX);
                                 if (bScr != null && bScr.Equals(cur)) targetOnCurrentScreen = true;
                             }
+                            else if (birdPlay == BirdPlay.Hunt && Bird != null)
+                            {
+                                // Nor while the bird is.
+                                Screen birdScr = ScreenAt(Bird.PosX);
+                                if (birdScr != null && birdScr.Equals(cur)) targetOnCurrentScreen = true;
+                            }
 
                             double edgeX = goingRightSeam ? (cur.Bounds.Right - half) : (cur.Bounds.Left + half);
                             if (targetOnCurrentScreen)
@@ -4812,7 +5380,7 @@ namespace DesktopCat
             decisionIn = loWait + Rng.NextDouble() * (hiWait - loWait);
 
             if (social != Social.None || petting || hoppingSurface || goal != CatGoal.None || crossPhase != MonitorCrossPhase.None
-                || ballPlay != BallPlay.None) return;
+                || ballPlay != BallPlay.None || birdPlay != BirdPlay.None) return;
 
             // Real autonomous naps: moving the mouse does NOT wake the cat!
             if (action == Action.Sleep)
@@ -5066,6 +5634,7 @@ namespace DesktopCat
             }
             EndSocial();                       // the user always comes first
             EndBallPlay();
+            EndBirdPlay();
             goal = CatGoal.None;
             pendingSleep = false;
             cooldown = 2.0;
@@ -5091,7 +5660,7 @@ namespace DesktopCat
             get
             {
                 return !IsAway && !isFullscreenHidden && !introActive && !inHouse && !IsPerched && !hoppingSurface && !pendingSleep && !petting
-                    && goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None
+                    && goal == CatGoal.None && social == Social.None && ballPlay == BallPlay.None && birdPlay == BirdPlay.None
                     && action != Action.Sleep && action != Action.Chase
                     && action != Action.Pounce && action != Action.Jump
                     && action != Action.Stretch && action != Action.Roll;
@@ -5608,6 +6177,7 @@ namespace DesktopCat
             if (byCat && clock < ballChaseAt) return;
             goal = CatGoal.None;
             EndSocial();
+            EndBirdPlay();
             ballPlay = BallPlay.Chase;
             ballT = 0;
             ballCatches = 0;
@@ -5669,8 +6239,8 @@ namespace DesktopCat
         PointF FacePoint()
         {
             PointF off = BallFaceOffset;
-            double dx = (facingLeft ? -off.X : off.X) * scale;
-            return new PointF((float)(x + dx), (float)(FeetY() - off.Y * scale));
+            double dx = off.X * scale + BallForward;
+            return new PointF((float)(x + (facingLeft ? -dx : dx)), (float)(FeetY() - off.Y * scale));
         }
 
         /// Where the ball sits in the cat's mouth, in screen pixels.
@@ -5678,9 +6248,16 @@ namespace DesktopCat
         {
             SizeF size = CurrentFrameSize;
             PointF f = BallMouthFraction;
-            double dx = size.Width * (f.X - 0.5) * scale * (facingLeft ? -1 : 1);
+            double dx = size.Width * (f.X - 0.5) * scale + BallForward;
             double dy = size.Height * f.Y * scale;
-            return new PointF((float)(x + dx), (float)(FeetY() - dy));
+            return new PointF((float)(x + (facingLeft ? -dx : dx)), (float)(FeetY() - dy));
+        }
+
+        /// A bigger ball sits further forward, so its near edge stays against the
+        /// cat's nose instead of covering its face.
+        double BallForward
+        {
+            get { return Math.Max(0, (Ball == null ? 14 * scale : Ball.Radius) - 14 * scale); }
         }
 
         /// Runs every frame while the cat is playing with the ball.
@@ -5711,6 +6288,7 @@ namespace DesktopCat
         /// Run after the ball, and wait for it to come down.
         void ChaseBall(double dt)
         {
+            if (!Ball.IsVisible) { EndBallPlay(); return; }
             if (clock < ballChaseAt)
             {
                 // Still getting its breath back after batting the ball away.
@@ -5850,6 +6428,209 @@ namespace DesktopCat
                     ballT = 0;
                 }
             }
+        }
+
+        // MARK the bird
+
+        /// Runs every frame, watching the bird (when there is one).
+        void BirdStep(double dt)
+        {
+            if (Bird == null || !Bird.IsOnScreen)
+            {
+                EndBirdPlay();
+                return;
+            }
+            birdT += dt;
+            switch (birdPlay)
+            {
+                case BirdPlay.None:
+                    if (clock >= birdCooldown && CanSpotBird()) StartBirdHunt();
+                    break;
+                case BirdPlay.Hunt:
+                    HuntBird(dt);
+                    break;
+                case BirdPlay.Leap:
+                    LeapBird(dt);
+                    break;
+                case BirdPlay.Caught:
+                    EatBird();
+                    break;
+            }
+        }
+
+        /// Whether the cat is in a state where it would look up at a bird.
+        bool CanSpotBird()
+        {
+            if (IsAway || isFullscreenHidden || disposed || inHouse || petting || pendingSleep) return false;
+            if (action == Action.Sleep || action == Action.Lounge) return false;
+            if (action == Action.Jump || action == Action.Pounce) return false;
+            if (social != Social.None || ballPlay != BallPlay.None) return false;
+            // A cat on its way somewhere will chase the bird, but a cat that is
+            // eating, drinking or asleep is not going to be pulled off.
+            bool onItsWay = goal == CatGoal.GoEat || goal == CatGoal.GoDrink || goal == CatGoal.GoLitter
+                || goal == CatGoal.GoScratch || goal == CatGoal.GoSleepInHouse;
+            if (goal != CatGoal.None && !onItsWay) return false;
+            if (hoppingSurface || crossPhase != MonitorCrossPhase.None) return false;
+            // A cat only notices a bird on its own display.
+            if (ScreenAt(x) != ScreenAt(Bird.PosX)) return false;
+            // A bird is too interesting to ignore.
+            return Rng.NextDouble() < 0.75 + 0.25 * personality.Curiosity;
+        }
+
+        /// The cat spots the bird and goes for it.
+        void StartBirdHunt()
+        {
+            // The bird is worth more than the errand the cat was on.
+            goal = CatGoal.None;
+            birdPlay = BirdPlay.Hunt;
+            birdT = 0;
+            birdHuntUntil = clock + BirdHuntTime;
+        }
+
+        /// The cat runs at the bird, and leaps for it when it is close enough.
+        void HuntBird(double dt)
+        {
+            // The other cat has it: go over and watch it eat instead.
+            if (Bird.Holder != null && !ReferenceEquals(Bird.Holder, this))
+            {
+                double hdx = Bird.Holder.x - x;
+                direction = hdx < 0 ? -1 : 1;
+                facingLeft = direction < 0;
+                if (Math.Abs(hdx) > w * 1.1)
+                {
+                    SetAction(Action.Trot);
+                    Step(direction * TrotSpeed * SpeedScale * dt);
+                }
+                else
+                {
+                    SetAction(Action.Sit);
+                }
+                return;
+            }
+            double dx = Bird.PosX - x;
+            direction = dx < 0 ? -1 : 1;
+            facingLeft = direction < 0;
+            double dist = Math.Abs(dx);
+            // It has spotted it: leap for the bird if it is overhead and in reach.
+            PointF reach = ReachPoint();
+            if (birdT > 0.3 && Bird.PosY < reach.Y - 10 && dist < BirdLeapRange)
+            {
+                StartBirdLeap();
+                return;
+            }
+            // Run at it.
+            if (dist > 260)
+            {
+                SetAction(Action.Run);
+                Step(direction * RunSpeed * SpeedScale * dt);
+            }
+            else if (dist > 40)
+            {
+                SetAction(Action.Trot);
+                Step(direction * TrotSpeed * SpeedScale * dt);
+            }
+            else if (Bird.PosY < reach.Y - 10)
+            {
+                // The bird is down among the cat's feet: swat at it.
+                SetAction(Action.Play);
+            }
+            else
+            {
+                SetAction(Action.Sit);
+            }
+            // A bird that comes too close shoots away, up and out of reach.
+            double sdx = Bird.PosX - reach.X, sdy = Bird.PosY - reach.Y;
+            if (Math.Sqrt(sdx * sdx + sdy * sdy) < BirdStartleRange) Bird.Startle();
+            if (clock >= birdHuntUntil) EndBirdPlay();
+        }
+
+        /// The cat leaps for the bird. It only reaches so far, so a bird that is
+        /// too high is simply missed.
+        void StartBirdLeap()
+        {
+            double dx = Bird.PosX - x;
+            facingLeft = dx < 0;
+            // Leap as high as the bird, but no higher than the cat can manage.
+            double wanted = CurrentSurfaceY - ReachHeight - Bird.PosY;
+            double height = Math.Min(Math.Max(wanted, 70), BirdMaxLeap);
+            // Aim to arrive under the bird, where its paws will be.
+            double under = Bird.PosX - (facingLeft ? -1 : 1) * ReachForward;
+            const double duration = 0.55;
+            birdPlay = BirdPlay.Leap;
+            birdT = 0;
+            SetAction(Action.Jump);
+            jumpHeight = height;
+            jumpDuration = duration;
+            jumpVX = Math.Max(-700, Math.Min(700, (under - x) / (duration * 0.5)));
+        }
+
+        /// The cat is in the air, bending its leap towards the bird.
+        void LeapBird(double dt)
+        {
+            // Track the bird, sideways and up: the cat reaches for where it is
+            // going, not where it was. The paws are what have to arrive, so the
+            // steering is done on the reach, not on the cat.
+            PointF reach = ReachPoint();
+            jumpVX = Math.Max(-700, Math.Min(700, jumpVX + (Bird.PosX - reach.X) * dt * 5));
+            double wanted = CurrentSurfaceY - ReachHeight - Bird.PosY;
+            jumpHeight = Math.Min(Math.Max(jumpHeight + (wanted - jumpHeight) * Math.Min(1, dt * 4), 40), BirdMaxLeap);
+            double rx = reach.X - Bird.PosX, ry = reach.Y - Bird.PosY;
+            // Only one cat gets the bird.
+            if (Bird.Holder == null && Math.Sqrt(rx * rx + ry * ry) < BirdCatchRadius)
+            {
+                birdPlay = BirdPlay.Caught;
+                birdT = 0;
+                Bird.Hold(this, reach.X, reach.Y);
+                SpawnParticle(ParticleKind.Heart, "");
+                return;
+            }
+            if (action != Action.Jump)
+            {
+                // Landed, and missed it: the bird gets away.
+                Bird.Startle();
+                EndBirdPlay();
+            }
+        }
+
+        /// The cat has the bird in its paws, and eats it. It is still in the
+        /// air when it catches it, so it lands first.
+        void EatBird()
+        {
+            PointF reach = ReachPoint();
+            Bird.Hold(this, reach.X, reach.Y);
+            if (action != Action.Jump) SetAction(Action.Eat);
+            if (birdT > BirdEatTime)
+            {
+                Bird.Devour();
+                Mood = Math.Min(100, Mood + 5);
+                // A puff of feathers.
+                for (int i = 0; i < 4; i++) SpawnParticle(ParticleKind.Feather, "");
+                EndBirdPlay();
+            }
+        }
+
+        /// How far in front of the cat it reaches, and how high off the floor the
+        /// reach is: the cat catches the bird with its head, not its feet.
+        double ReachForward { get { return baseW * scale * 0.30; } }
+        double ReachHeight { get { return baseH * scale * 0.72; } }
+
+        /// Where the cat's front paws reach, in screen pixels.
+        PointF ReachPoint()
+        {
+            double dx = ReachForward;
+            return new PointF((float)(x + (facingLeft ? -dx : dx)), (float)(FeetY() - ReachHeight));
+        }
+
+        /// The cat has lost interest in the bird.
+        void EndBirdPlay()
+        {
+            if (birdPlay == BirdPlay.None) return;
+            birdPlay = BirdPlay.None;
+            birdCooldown = clock + 8 + Rng.NextDouble() * 10;
+            // The bird goes free if this cat was holding it.
+            if (Bird != null && ReferenceEquals(Bird.Holder, this)) Bird.Escape();
+            if (action == Action.Play || action == Action.Eat) SetAction(Action.Idle);
+            decisionIn = 1.5;
         }
 
         // MARK placement
@@ -6002,6 +6783,21 @@ namespace DesktopCat
                             else
                                 paint.FillRectangle(br, (float)p.X - s * 0.5f, (float)p.Y - s * 0.5f, s, s);
                         }
+                    }
+                    else if (p.Kind == ParticleKind.Feather)
+                    {
+                        // A little blue feather, turning as it drifts down.
+                        float s = p.Size * (float)(1.0 - 0.3 * t);
+                        float spin = (float)(p.Age * 3.0 + p.DriftPhase);
+                        GraphicsState gs = paint.Save();
+                        paint.TranslateTransform((float)p.X, (float)p.Y);
+                        // GDI+ spins clockwise for a positive angle and the y axis
+                        // points down, so the turn is the other way round from the
+                        // Swift version.
+                        paint.RotateTransform((float)(-spin * 180.0 / Math.PI));
+                        using (var br = new SolidBrush(Color.FromArgb(a, 158, 201, 230)))
+                            paint.FillEllipse(br, -s * 0.5f, -s * 0.16f, s, s * 0.32f);
+                        paint.Restore(gs);
                     }
                     else if (p.Kind == ParticleKind.Zzz)
                     {
@@ -6196,6 +6992,7 @@ namespace DesktopCat
         readonly CatHouseStation catHouse = new CatHouseStation();
         readonly NeedsMonitor needsMonitor = new NeedsMonitor();
         readonly BallToy ball = new BallToy();
+        readonly BirdToy bird = new BirdToy();
         CatHouse introHouse;
         readonly ToolStripMenuItem petStatusItem;
         readonly ToolStripMenuItem bowlStatusItem;
@@ -6207,6 +7004,10 @@ namespace DesktopCat
         readonly ToolStripMenuItem callBack;
         readonly ToolStripMenuItem[] choiceItems = new ToolStripMenuItem[3];
         readonly ToolStripMenuItem[] sizeItems = new ToolStripMenuItem[3];
+        readonly ToolStripMenuItem[] ballSizeItems = new ToolStripMenuItem[3];
+        readonly ToolStripMenuItem hideBallItem;
+        readonly ToolStripMenuItem showBirdsItem;
+        readonly ToolStripMenuItem callBirdItem;
         readonly ToolStripMenuItem walkOnWindowsItem;
         readonly ToolStripMenuItem autoHideFullscreenItem;
         readonly ToolStripMenuItem[] breakItems = new ToolStripMenuItem[3];
@@ -6274,6 +7075,29 @@ namespace DesktopCat
                 size.DropDownItems.Add(item);
             }
 
+            // How big the ball is, and whether it is on the desk at all.
+            var ballMenu = new ToolStripMenuItem("Ball");
+            BallToy.Size[] ballSizes = { BallToy.Size.Big, BallToy.Size.Small, BallToy.Size.Medium };
+            string[] ballSizeNames = { "Big", "Small", "Medium" };
+            for (int i = 0; i < ballSizes.Length; i++)
+            {
+                int idx = i;
+                var item = new ToolStripMenuItem(ballSizeNames[idx], null, (s, e) => SelectBallSize(idx));
+                ballSizeItems[idx] = item;
+                ballMenu.DropDownItems.Add(item);
+            }
+            ballMenu.DropDownItems.Add(new ToolStripSeparator());
+            hideBallItem = new ToolStripMenuItem("Hide Ball", null, (s, e) => ToggleBall());
+            ballMenu.DropDownItems.Add(hideBallItem);
+
+            // The wild bird that flies past.
+            var birdMenu = new ToolStripMenuItem("Bird");
+            showBirdsItem = new ToolStripMenuItem("Show Birds", null, (s, e) => ToggleBirds());
+            birdMenu.DropDownItems.Add(showBirdsItem);
+            birdMenu.DropDownItems.Add(new ToolStripSeparator());
+            callBirdItem = new ToolStripMenuItem("Call a bird", null, (s, e) => { bird.Summon(); });
+            birdMenu.DropDownItems.Add(callBirdItem);
+
             walkOnWindowsItem = new ToolStripMenuItem("Walk on active window", null, (s, e) => ToggleWalkOnWindows());
             autoHideFullscreenItem = new ToolStripMenuItem("Auto-hide in fullscreen", null, (s, e) => ToggleAutoHideFullscreen());
 
@@ -6303,6 +7127,8 @@ namespace DesktopCat
                 new ToolStripSeparator(),
                 cats,
                 size,
+                ballMenu,
+                birdMenu,
                 new ToolStripSeparator(),
                 walkOnWindowsItem,
                 autoHideFullscreenItem,
@@ -6373,6 +7199,8 @@ namespace DesktopCat
             ball.SetScale(scale);
             ball.OnThrow = (byCat) => { foreach (CatPet p in pets) p.NotifyBallThrown(byCat); };
             ball.Start();
+
+            bird.Start();
 
             SetCats(choice, true);
         }
@@ -6445,6 +7273,26 @@ namespace DesktopCat
 
         // MARK cats
 
+        void SelectBallSize(int index)
+        {
+            BallToy.Size[] sizes = { BallToy.Size.Big, BallToy.Size.Small, BallToy.Size.Medium };
+            if (index < 0 || index >= sizes.Length) return;
+            ball.SetSize(sizes[index]);
+            RefreshMenu();
+        }
+
+        void ToggleBall()
+        {
+            ball.SetVisible(!ball.IsVisible);
+            RefreshMenu();
+        }
+
+        void ToggleBirds()
+        {
+            bird.SetEnabled(!bird.IsEnabled);
+            RefreshMenu();
+        }
+
         void SelectCats(CatChoice c)
         {
             WriteValue("cats.txt", ((int)c).ToString(CultureInfo.InvariantCulture));
@@ -6490,7 +7338,12 @@ namespace DesktopCat
                 pet.CatHouse = catHouse;
                 pet.NeedsMonitor = needsMonitor;
                 pet.Ball = ball;
-                pet.OnFullscreenChange = (hidden) => ball.SetFullscreenHidden(hidden);
+                pet.Bird = bird;
+                pet.OnFullscreenChange = (hidden) =>
+                {
+                    ball.SetFullscreenHidden(hidden);
+                    bird.SetFullscreenHidden(hidden);
+                };
                 pet.SetScale(scale);
                 pet.WalkOnWindows = walkOnWindows;
                 pet.AutoHideFullscreen = autoHideFullscreen;
@@ -6500,6 +7353,13 @@ namespace DesktopCat
                 pets.Add(pet);
                 if (houseX.HasValue) pet.Start(houseX, 0.45 + i * 0.50, i == 0 ? 1 : -1);
                 else pet.Start();
+            }
+
+            // The bird turns up on the display the cats are on.
+            if (pets.Count > 0)
+            {
+                Point catPoint = new Point((int)pets[0].CatRect.X, (int)pets[0].CatRect.Y);
+                bird.SpawnScreen = Screen.AllScreens.FirstOrDefault(s => s.Bounds.Contains(catPoint));
             }
 
             // Two cats on screen: they know about each other.
@@ -6553,6 +7413,16 @@ namespace DesktopCat
             {
                 choiceItems[i].Checked = i == (int)choice;
             }
+            BallToy.Size[] ballSizes = { BallToy.Size.Big, BallToy.Size.Small, BallToy.Size.Medium };
+            for (int i = 0; i < ballSizeItems.Length; i++)
+                ballSizeItems[i].Checked = ball.BallSize == ballSizes[i];
+            hideBallItem.Checked = !ball.IsVisible;
+            showBirdsItem.Checked = bird.IsEnabled;
+            // There is no point calling a bird that is switched off.
+            callBirdItem.Enabled = bird.IsEnabled;
+            // No cat about, no bird.
+            bird.HasAudience = pets.Exists(p => !p.IsAway);
+
             for (int i = 0; i < sizeItems.Length; i++)
             {
                 sizeItems[i].Checked = Math.Abs(SizeScales[i] - scale) < 0.001;
@@ -6576,6 +7446,7 @@ namespace DesktopCat
             if (introHouse != null) { introHouse.Dismiss(); introHouse = null; }
             foreach (CatPet p in pets) p.Dismiss();
             ball.Dismiss();
+            bird.Dismiss();
             bowls.Dismiss();
             litterBox.Dismiss();
             scratchingPost.Dismiss();

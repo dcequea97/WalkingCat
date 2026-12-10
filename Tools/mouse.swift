@@ -11,8 +11,10 @@ let args = CommandLine.arguments
 guard args.count >= 2 else { print("usage: mouse move|click|dblclick|jitter|drag ..."); exit(1) }
 
 func warp(_ x: Double, _ y: Double) {
+    // The physical mouse must not take the cursor back mid-script, or the
+    // pointer snaps to wherever the user is holding it.
+    CGAssociateMouseAndMouseCursorPosition(0)
     CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
-    CGAssociateMouseAndMouseCursorPosition(1)
 }
 
 func click(at x: Double, y: Double, count: Int) {
@@ -56,9 +58,9 @@ case "jitter":
     }
 case "drag":
     // Press at the first point, drag to the second, and let go: a throw.
-    let x1 = Double(args[2])!, y1 = Double(args[3])!
-    let x2 = Double(args[4])!, y2 = Double(args[5])!
-    let steps = args.count > 6 ? Int(args[6])! : 12
+    let x1 = Double(args[1])!, y1 = Double(args[2])!
+    let x2 = Double(args[3])!, y2 = Double(args[4])!
+    let steps = args.count > 5 ? Int(args[5])! : 12
     warp(x1, y1)
     Thread.sleep(forTimeInterval: 0.05)
     let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,

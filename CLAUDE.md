@@ -28,7 +28,7 @@ swift Tools/make_icon.swift && ./Tools/make_iconset.sh   # Sheets/app-icon.png �
 
 The per-sheet scale differs because the two sheets draw the cats at different sizes; the values are fitted so both cats come out the same height. Re-run `dist.sh`/`build.sh` after touching frames — they are copied into the bundle at build time, not referenced from the app.
 
-There are no tests and no linter. Behaviour is checked by hand with the drivers in `Tools/`: `whereis.swift` (print the pet window's bounds; the owner name is `Desktop Cat`, with a space), `petclick.swift [dbl]` (click the cat where it is), `mouse.swift move|click|dblclick|jitter|drag` (drive the cursor; `drag x1 y1 x2 y2 [steps]` presses, drags and releases — a throw). They post CGEvent taps, so they need Accessibility permission. `socialcheck.swift [seconds]` is the one runnable check: with both cats on screen it fails if the two never get close, i.e. if the cat-to-cat behaviour is broken.
+There are no tests and no linter. Behaviour is checked by hand with the drivers in `Tools/`: `whereis.swift` (print the pet window's bounds; the owner name is `Desktop Cat`, with a space), `petclick.swift [dbl]` (click the cat where it is), `mouse.swift move|click|dblclick|jitter|drag` (drive the cursor; `drag x1 y1 x2 y2 [steps]` presses, drags and releases — a throw). They post CGEvent taps, so they need Accessibility permission. `socialcheck.swift [seconds]` and `birdcheck.swift [seconds]` are the runnable checks: the first fails if the two cats never get close, the second if a bird turns up and no cat goes for it.
 
 ## Architecture
 
@@ -54,7 +54,21 @@ The cats play with it (`BallPlay` in `CatPet`): they run after it, and when it i
 
 The two anchors that make it line up (`ballFaceOffset`, `ballMouthFraction`) are the position of the nose in the contact frame and in the sitting frame, measured per sheet: the sheets draw the cats differently, so the numbers are not the same. If the frames are re-cut, they have to be measured again — the nose is the small pink patch just below and in front of the eyes.
 
-**`main.swift` is only the menu.** It owns the `NSStatusItem`, the `CatChoice` (Cocoa / Mango / Both), and the scale. A second cat gets `targetOffset: 130 * scale` so the two don't stack on the cursor. State lives in `UserDefaults` (`catChoice`, `catScale`); Windows persists the choice in `cats.txt` next to the exe instead. It also owns the `BallToy`: `ball.onThrow` tells the cats a ball went flying, and each cat is handed the ball (`pet.ball`).
+The **Ball** menu (next to **Size**) sets the ball's size — Big / Small / Medium, which multiply the radius by 1.45 / 0.65 / 1 — and **Hide Ball** takes it off the desk (`showBall` and `ballSize` in `UserDefaults`, `ball.txt` on Windows). A bigger ball sits further forward (`ballForward`), so its near edge stays against the cat's nose instead of covering its face.
+
+**`BirdToy.swift` is the wild bird** (`Walking Cat/BirdToy.swift`; the Windows port has the same class in `DesktopCat.cs`). It lives in its own small window one level above the cats and the ball, and it is drawn with CoreGraphics (there is no bird art): a body, a head, a beak and two wings that beat. It appears at any height on the display the *cats* are on (`spawnScreen`), wanders towards a new spot every second or two, hovers on the spot for a moment, and flies off the top of the display after eight to fourteen seconds. It mostly keeps to the band the cats can jump for, but it does climb out of reach and swoop along the floor. It tilts into its climb (`BirdView.bank`) and beats its wings harder when it is working.
+
+The cats go after it (`BirdPlay` in `CatPet`): the first free cat spots the bird and runs at it (`hunt`), then leaps for it with the `jump` action when it is close enough (`leap`). The leap is aimed so the cat's reach lands where the bird is, and it bends in the air to follow the bird — the steering is done on the *reach*, not on the cat, or the paws overshoot by `reachForward`. A bird within `birdCatchRadius` of the reach is caught and eaten (`caught`, the `eat` action) and is gone for good; a bird that is out of reach is missed, and it shoots up and away (`bird.startle()`). The encounter lasts two or three seconds. The leap heights are in screen points and are *not* scaled with the cat — a small cat jumps the same height as a big one, it just has less to reach with.
+
+While the cat is hunting, `move()` must not also step it: the walk/trot/run cases check `birdPlay == .none` for that, the same way they check `ballPlay == .none` for the ball.
+
+The two anchors that make it line up (`reachForward`, `reachHeight`) are how far in front of the cat it reaches and how high off the floor that is, as fractions of the cat's frame: the cat catches the bird with its head, not its feet. If the frames are re-cut, they have to be measured again.
+
+A bird that is eaten leaves a puff of feathers: the `feather` particle (`ParticleKind`), which drifts down and turns over as it falls. The other cat, if it is about, comes over and watches the first one eat instead of leaping at a bird that is already spoken for.
+
+The **Bird** menu has **Show Birds** (the user's preference — `showBirds` in `UserDefaults`, `bird.txt` on Windows) and **Call a bird**, which brings one along at once. A bird only turns up when a cat is about to watch it: no cat on screen, no bird (`bird.hasAudience`).
+
+**`main.swift` is only the menu.** It owns the `NSStatusItem`, the `CatChoice` (Cocoa / Mango / Both), and the scale. A second cat gets `targetOffset: 130 * scale` so the two don't stack on the cursor. State lives in `UserDefaults` (`catChoice`, `catScale`); Windows persists the choice in `cats.txt` next to the exe instead. It also owns the `BallToy`: `ball.onThrow` tells the cats a ball went flying, and each cat is handed the ball (`pet.ball`). The `BirdToy` is handed to the cats the same way (`pet.bird`).
 
 **Windows build constraint.** `build.bat` uses the C# 5 compiler that ships with Windows, so `DesktopCat.cs` must stay inside C# 5 (no `nameof`, no string interpolation, no expression-bodied members). The `.csproj` (`LangVersion 5`, `net48`) exists only so `dist.sh` can cross-compile from macOS.
 

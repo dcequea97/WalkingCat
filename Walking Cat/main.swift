@@ -6,6 +6,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pets: [CatPet] = []
     private let ball = BallToy()
+    private let bird = BirdToy()
     private let bowls = BowlStation()
     private let litterBox = LitterBoxStation()
     private let scratchingPost = ScratchingPostStation()
@@ -20,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var showScratchItem: NSMenuItem?
     private var showHouseItem: NSMenuItem?
     private var showMonitorItem: NSMenuItem?
+    private var ballSizeItems: [BallToy.Size: NSMenuItem] = [:]
+    private var hideBallItem: NSMenuItem?
+    private var showBirdsItem: NSMenuItem?
+    private var callBirdItem: NSMenuItem?
     private var callBackItem: NSMenuItem?
     private var choiceItems: [CatChoice: NSMenuItem] = [:]
     private var choice: CatChoice = .cocoa
@@ -132,6 +137,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sizeItem.submenu = sizeMenu
         menu.addItem(sizeItem)
 
+        // How big the ball is, and whether it is on the desk at all.
+        let ballMenu = NSMenu()
+        for (i, ballSize) in [BallToy.Size.big, .small, .medium].enumerated() {
+            let menuItem = NSMenuItem(title: ballSize.title, action: #selector(selectBallSize(_:)), keyEquivalent: "")
+            menuItem.target = self
+            menuItem.tag = i
+            ballMenu.addItem(menuItem)
+            ballSizeItems[ballSize] = menuItem
+        }
+        ballMenu.addItem(NSMenuItem.separator())
+        let hideBall = NSMenuItem(title: "Hide Ball", action: #selector(toggleBall), keyEquivalent: "")
+        hideBall.target = self
+        ballMenu.addItem(hideBall)
+        hideBallItem = hideBall
+        let ballItem = NSMenuItem(title: "Ball", action: nil, keyEquivalent: "")
+        ballItem.submenu = ballMenu
+        menu.addItem(ballItem)
+
+        // The wild bird that flies past.
+        let birdMenu = NSMenu()
+        let showBirds = NSMenuItem(title: "Show Birds", action: #selector(toggleBirds), keyEquivalent: "")
+        showBirds.target = self
+        birdMenu.addItem(showBirds)
+        showBirdsItem = showBirds
+        birdMenu.addItem(NSMenuItem.separator())
+        let callBird = NSMenuItem(title: "Call a bird", action: #selector(callBird), keyEquivalent: "")
+        callBird.target = self
+        birdMenu.addItem(callBird)
+        callBirdItem = callBird
+        let birdItem = NSMenuItem(title: "Bird", action: nil, keyEquivalent: "")
+        birdItem.submenu = birdMenu
+        menu.addItem(birdItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let walkWin = NSMenuItem(title: "Walk on active window", action: #selector(toggleWalkOnWindows), keyEquivalent: "")
@@ -233,6 +271,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         ball.start()
 
+        if UserDefaults.standard.object(forKey: "showBirds") != nil {
+            bird.isEnabled = UserDefaults.standard.bool(forKey: "showBirds")
+        }
+        bird.start()
+
         setCats(choice, withHouseIntro: true)
     }
 
@@ -240,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         introHouse?.dismiss()
         pets.forEach { $0.saveNeeds() }
         ball.dismiss()
+        bird.dismiss()
         bowls.dismiss()
         litterBox.dismiss()
         scratchingPost.dismiss()
@@ -295,6 +339,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleNeedsMonitor() {
         needsMonitor.setVisible(!needsMonitor.isVisible)
         refreshMenu()
+    }
+
+    @objc private func toggleBall() {
+        ball.setVisible(!ball.isVisible)
+        refreshMenu()
+    }
+
+    @objc private func selectBallSize(_ sender: NSMenuItem) {
+        let sizes: [BallToy.Size] = [.big, .small, .medium]
+        guard sizes.indices.contains(sender.tag) else { return }
+        ball.setSize(sizes[sender.tag])
+        refreshMenu()
+    }
+
+    @objc private func toggleBirds() {
+        bird.isEnabled.toggle()
+        UserDefaults.standard.set(bird.isEnabled, forKey: "showBirds")
+        refreshMenu()
+    }
+
+    @objc private func callBird() {
+        bird.summon()
     }
 
     // MARK: preferences
@@ -377,6 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pet.catHouse = catHouse
             pet.needsMonitor = needsMonitor
             pet.ball = ball
+            pet.bird = bird
             pet.setScale(scale)
             pet.autoHideFullscreen = autoHideFullscreen
             pet.walkOnWindows = walkOnWindows
@@ -384,6 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pet.isBreakGuide = (i == 0)
             pet.onFullscreenChange = { [weak self] hidden in
                 self?.ball.setFullscreenHidden(hidden)
+                self?.bird.setFullscreenHidden(hidden)
             }
             pet.onAwayChange = { [weak self] in self?.refreshMenu() }
             pets.append(pet)
@@ -398,6 +466,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if pets.count == 2 {
             pets[0].partner = pets[1]
             pets[1].partner = pets[0]
+        }
+
+        // The bird turns up on the display the cats are on.
+        if let cat = pets.first {
+            let point = CGPoint(x: cat.catRect.midX, y: cat.catRect.midY)
+            var found: NSScreen?
+            for screen in NSScreen.screens {
+                if screen.frame.contains(point) { found = screen; break }
+            }
+            bird.spawnScreen = found
         }
 
         statusItem?.button?.image = pets.first?.statusImage
@@ -417,6 +495,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showScratchItem?.state = scratchingPost.isVisible ? .on : .off
         showHouseItem?.state = catHouse.isVisible ? .on : .off
         showMonitorItem?.state = needsMonitor.isVisible ? .on : .off
+        for (ballSize, menuItem) in ballSizeItems {
+            menuItem.state = ball.size == ballSize ? .on : .off
+        }
+        hideBallItem?.state = ball.isVisible ? .off : .on
+        showBirdsItem?.state = bird.isEnabled ? .on : .off
+        // There is no point calling a bird that is switched off.
+        callBirdItem?.isEnabled = bird.isEnabled
+        // No cat about, no bird.
+        bird.hasAudience = pets.contains { !$0.isAway }
 
         let away = pets.filter { $0.isAway }
         callBackItem?.isEnabled = !away.isEmpty

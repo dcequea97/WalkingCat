@@ -69,7 +69,10 @@ Your choice of cats is remembered between launches.
 | Plays | one cat chases the other and pounces when it catches it; then the other one chases |
 | Bites | one cat creeps up, crouches, leaps onto the other's back and bites its neck; the one underneath kicks and squirms, then sits up and shakes it off |
 | Chases the ball | you throw the ball; the cats run after it, dive for it and catch it in their mouths |
+| Ball size | the **Ball** menu: Big, Small or Medium (and Hide Ball to take it away) |
 | Plays with the ball | the cat that caught it holds it, then bats it away and goes after it again (and so does the other cat) |
+| Hunts the bird | a wild bird flies past: the cat runs at it and leaps for it — a bird that is too high gets away |
+| Eats the bird | the cat catches it, holds it in its paws and eats it — with a puff of feathers |
 
 With both cats on screen they do these things together every so often, as
 long as neither is asleep, away, or chasing your cursor. Clicking a cat, or
@@ -79,6 +82,10 @@ sending it away, ends whatever the two were doing.
 they never get close to each other (needs `defaults write com.local.desktopcat
 catChoice -int 2` and the app running). Move the mouse now and then while it
 runs, or the cats go to bed and it fails for the wrong reason.
+
+`swift Tools/birdcheck.swift [seconds]` does the same for the bird: it fails
+if a bird turns up and no cat ever goes for it. Birds are rare and quick, so
+give it a couple of minutes, or use **Call a bird** to bring one along.
 
 Clicks pass straight through the cat to whatever is underneath, so it never
 interrupts what you are doing. It draws above every window and the Dock, and
@@ -91,15 +98,40 @@ A small pink ball sits on the desk by the bowls. Press the mouse on it, drag
 it where you want it and let go: the ball flies off with the speed you
 flicked it at, bounces along the floor and off the edges of the desktop.
 
+The **Ball** menu in the menu bar has **Big**, **Small** and **Medium** for
+the ball's size, and **Hide Ball** to take it off the desk altogether.
+
 The cats notice. They run after it, and when it drops low enough near one of
 them it dives for it and catches it in its mouth — then holds it for a moment,
 knocks it away again and goes after it. With two cats on screen they take
 turns. The ball can be picked up and thrown again at any time, even out of a
 cat's mouth.
 
-While a cat is away the app goes idle (no timers, no CPU). It comes back on
+## The bird
+
+Every so often a little blue bird flies across the screen. It appears at any
+height, wanders about for a few seconds, and is gone again — it does not hang
+around.
+
+The cats go for it straight away. The first cat that is not busy spots the
+bird, runs at it, and leaps for it with its paws out — it even twists in the
+air to follow the bird. What happens next is a toss-up:
+
+- The bird is within reach: the cat catches it, holds it in its paws and eats
+  it, in a puff of feathers. It is gone for good.
+- The bird is too high, or too low and skimming the floor: the cat misses, and
+  the bird shoots up and away.
+
+Either way the whole thing takes two or three seconds. If the other cat is
+about, it comes over and watches the first one eat.
+
+The **Bird** menu has **Show Birds** to turn them off (they come back with the
+app), and **Call a bird** to bring one along right now.
+
+While a cat is away the cats go idle (no timers, no CPU). It comes back on
 its own and stretches, or you can bring it back early with **Call the cat
-back**.
+back**. No bird turns up while every cat is away — there would be nobody to
+hunt it.
 
 ## Share it
 
@@ -119,6 +151,7 @@ confirmation: right-click → Open on macOS, "More info → Run anyway" on Windo
 Walking Cat/main.swift      app entry point, menu bar item, cat switching
 Walking Cat/CatPet.swift    window, animation, and the behaviour state machine
 Walking Cat/BallToy.swift   the throwable ball: physics, and the throw itself
+Walking Cat/BirdToy.swift   the wild bird: its flight, and the drawing of it
 Walking Cat/Resources/Frames  96 sprite frames (a_r0c0.png, b_r0c0.png, …)
 Walking Cat/Resources/AppIcon.icns  the app icon — both cats on a squircle
 Sheets/cat-a.jpg            source sheet for Cocoa
@@ -129,6 +162,7 @@ Tools/make_icon.swift       draws the app icon from two sprite frames
 Tools/make_iconset.sh       turns that master into the .icns
 Tools/petclick.swift        clicks the pet where it is, for testing
 Tools/socialcheck.swift     checks that two cats seek each other out
+Tools/birdcheck.swift       checks that the cats hunt the bird
 Windows/DesktopCat.cs       Windows port: same behaviour, WinForms + tray icon
 Windows/build.bat           builds it with the built-in C# compiler
 Windows/app.manifest        marks the app DPI-aware so the cat isn't stretched
